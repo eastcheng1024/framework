@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sequence Workbench</title><link rel="stylesheet" href="./studio.css"><script src="./studio.js" defer></script>
+</head><body>
+<header id="toolbar">
+<div class="tools left">
+<button id="files" class="ghost"></button><span id="connected" role="status"></span><button id="status" class="ghost"></button>
+</div>
+<div class="tools mid">
+<button id="inspect" class="ghost active"></button><button id="run" class="ghost"></button>
+</div>
+<div class="tools right">
+<button id="theme" class="ghost" aria-label="Theme"></button><select id="language" aria-label="Language"><option value="en">English</option><option value="zh-CN">中文</option></select>
+<button id="save" class="solid"></button>
+</div>
+</header>
+<div id="workspace">
+<nav id="navigation" aria-label="Sequence"></nav>
+<main id="workspace-main"><section id="selection"></section><div id="content-scroll"><div id="columns"><article id="inspector"></article><aside id="outline"></aside></div></div></main>
+</div>
+<dialog id="modal"></dialog><div id="toast" role="status" hidden></div>
+</body></html>

@@ -19,6 +19,37 @@ architecture. The runtime does not provision Python: use a preinstalled
 Python interpreter or a prepared virtual environment for the procedure.
 The GUIs require Python with Tk; no web server is needed.
 
+## Local browser interfaces (development)
+
+This version adds an independent web workbench for development and a separate
+local operator surface. See the [reference comparison](parity-2.17.14.md)
+for observed vendor behavior and remaining parity work.
+
+Windows developer setup (run from the repo root, PowerShell):
+
+```powershell
+py -m pip install -r local-workbench/requirements-editor.txt
+py local-workbench/web_server.py --runner target/release/tofupilot-local.exe local-workbench/example/procedure.yaml
+```
+
+Open the printed editor URL on the same computer. The server is bound to
+loopback and serves only bundled assets; the editor validates candidate YAML
+before saving. The browser passes typed controls as JSON rather than executing
+the project's Python just to list functions. Use the designated test Run action
+only with trusted project code.
+
+For operator-only distribution, do not ship the editor directory or authoring
+dependencies. Launch with `--operator-only` and open the printed operator URL.
+Only the operator endpoints and assets are exposed in that mode:
+
+```sh
+python3 local-workbench/web_server.py --operator-only \
+  --runner target/release/tofupilot-local \
+  --reports ./local-results local-workbench/example/procedure.yaml
+```
+
+The Tk UIs below remain as earlier standalone alternatives.
+
 ## Windows development editor
 
 Use an installed Python 3.10+ with Tk. PowerShell:
@@ -52,7 +83,7 @@ Linux example, from the repository root, after installing Python and Tk
 (e.g. `python3-tk` on Debian):
 
 ```sh
-python3 local-workbench/operator.py \
+python3 local-workbench/operator_tk.py \
   --runner target/release/tofupilot-local \
   --reports ./local-results \
   local-workbench/example/procedure.yaml
@@ -74,7 +105,7 @@ connecting production equipment.
 
 ### Distribution boundary
 
-For the operator distribution include the local-only binary, `operator.py`,
+For the operator distribution include the local-only binary, `operator_tk.py`,
 the procedure and its approved dependencies, and required license notices.
 Do not ship the official CLI, developer editor, or source checkout as the
 operator build. The embedded worker/plug scripts in this build omit the
@@ -98,3 +129,9 @@ bundled mock procedure. The standalone upstream checkout omits some unit
 test modules and a shared UI fixture from its parent repository, so
 upstream `cargo test --lib` is not a reliable test entry point here;
 the workbench regressions run separately.
+
+For the browser regression, install the Playwright Python test dependency and
+set `TP_BROWSER` to a Chromium/Chrome executable. With that and
+`TP_LOCAL_RUNNER` set, the same test command also exercises real editor edits,
+bilingual switching, YAML save, the operator's serial form and an actual
+engine FAIL from the edited numeric validator. No dashboard is involved.

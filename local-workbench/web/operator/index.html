@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Operator · Local Workbench</title>
+  <link rel="stylesheet" href="operator.css">
+  <script defer src="operator.js"></script>
+</head>
+<body>
+  <header class="top-bar">
+    <span class="lamp" id="lamp" aria-hidden="true"></span>
+    <button class="head-option" id="station-button" type="button" aria-expanded="false"><span data-i="station">STATION</span> <strong data-i="stationValue">LOCAL</strong><span class="chevron" aria-hidden="true"></span></button>
+    <span class="divider">/</span>
+    <button class="head-option" id="procedure-button" type="button" aria-expanded="false"><span data-i="procedure">PROCEDURE</span> <strong id="procedure-name">—</strong><span class="chevron" aria-hidden="true"></span></button>
+    <button id="language" class="language" type="button">中文</button>
+    <div class="header-popover" id="info-popover" hidden></div>
+  </header>
+  <main id="workspace" class="workspace">
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <div id="screen" class="screen"></div>
+    <aside id="details" class="details" aria-label="Run details" hidden>
+      <div class="detail-heading"><h2 data-i="details">Details</h2><button class="icon-btn" id="close-details" type="button" aria-label="Close details">×</button></div>
+      <div role="tablist" class="tabs">
+        <button type="button" role="tab" id="phase-tab" aria-selected="true" data-i="phases">Phases</button>
+        <button type="button" role="tab" id="log-tab" aria-selected="false" data-i="logs">Logs</button>
+      </div>
+      <div id="detail-body" class="detail-body"></div>
+    </aside>
+  </main>
+  <footer class="bottom">
+    <div id="timeline" class="timeline" aria-label="Run progress" hidden></div>
+    <div class="footer-row">
+      <div id="status" class="status" role="status"></div>
+      <div class="tools">
+        <button type="button" class="stop" id="stop" hidden data-i="stop">Stop</button>
+        <button type="button" class="icon-btn" id="sound" aria-label="Sound" title="Sound">♬</button>
+        <button type="button" class="icon-btn" id="theme" aria-label="Switch to dark theme" title="Switch to dark theme">☼</button>
+        <button type="button" class="icon-btn" id="open-details" aria-label="Details" title="Details">▣</button>
+        <button type="button" class="icon-btn" id="fullscreen" aria-label="Fullscreen" title="Fullscreen">⛶</button>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

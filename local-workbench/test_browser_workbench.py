@@ -1,0 +1,82 @@
+"""Optional Chromium end-to-end regression, using a real local host/engine."""
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+
+from web_server import LocalServer, Project
+
+
+@unittest.skipUnless(os.environ.get("TP_LOCAL_RUNNER") and os.environ.get("TP_BROWSER"),
+                     "Set TP_LOCAL_RUNNER and TP_BROWSER, and install Playwright")
+class BrowserTest(unittest.TestCase):
+    def test_bilingual_editor_validation_save_to_real_operator_fail(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root = Path(temp)
+            shutil.copytree(Path(__file__).parent / "example", root / "demo")
+            procedure = root / "demo" / "procedure.yaml"
+            project = Project(procedure,Path(os.environ["TP_LOCAL_RUNNER"]).resolve(),
+                              Path(sys.executable),root/"results",False)
+            old = os.environ.get("TOFUPILOT_HOME")
+            os.environ["TOFUPILOT_HOME"] = str(root)
+            server = LocalServer(project)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            browser=None
+            try:
+                browser = pw.chromium.launch(executable_path=os.environ["TP_BROWSER"])
+                page = browser.new_page()
+                browser_errors=[]
+                external=[]
+                page.on("pageerror",lambda error:browser_errors.append(str(error)))
+                def route(request):
+                    if request.request.url.startswith(server.origin+"/"):
+                        request.continue_()
+                    else:
+                        external.append(request.request.url)
+                        request.abort()
+                page.route("**/*",route)
+                page.goto(server.origin+"/editor/")
+                page.get_by_text("Check voltage",exact=True).first.click()
+                page.locator("#language").select_option("zh-CN")
+                page.get_by_text("运行方式",exact=True).first.wait_for()
+                page.locator("#language").select_option("en")
+                page.locator("#section-measurements details summary").first.click()
+                page.get_by_role("button",name="Add validator",exact=True).click()
+                dialog=page.get_by_role("dialog")
+                dialog.get_by_role("textbox",name="Expected value").fill("8")
+                dialog.get_by_role("button",name="Add",exact=True).click()
+                page.locator("#save").click()
+                page.get_by_text("Saved locally",exact=True).first.wait_for()
+                self.assertIn("expected_value: 8",procedure.read_text(encoding="utf-8"))
+                page.locator("#run").click()
+                page.get_by_role("button",name="Open operator view").click()
+                page.get_by_role("textbox",name="Serial Number",exact=True).fill("DEMO-241")
+                page.get_by_role("button",name=re.compile(r"^Start test")).click()
+                page.get_by_text("FAIL",exact=True).first.wait_for()
+                self.assertTrue(list((root/"results").glob("*/events.ndjson")))
+                self.assertFalse(browser_errors)
+                self.assertFalse(external)
+            finally:
+                if browser:
+                    browser.close()
+                if project.child:
+                    try:
+                        project.respond({"type":"stop"})
+                    except ValueError:
+                        pass
+                server.shutdown()
+                server.server_close()
+                if old is None:
+                    os.environ.pop("TOFUPILOT_HOME",None)
+                else:
+                    os.environ["TOFUPILOT_HOME"]=old
+
+
+if __name__=="__main__":
+    unittest.main()
