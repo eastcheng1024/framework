@@ -62,3 +62,30 @@ single-phase preview and execution were checked for closure, no unrelated
 Main phases, disabled target rejection and separate debug reports. The
 current preview runs the configured slots shown in its confirmation; it
 does not yet support selecting a subset of slots. See [debugger design](debugger-design.md).
+
+## Follow-up: embedded local run console and nested sequence evidence
+
+- In official Studio the Run pane replaces the Inspector while leaving the
+  sequence sidebar accessible. When the whole project is selected the pane
+  first shows the procedure selector and an explicit Run button; with a
+  nested phase selected, Run opens that phase's preview instead. A full mock
+  run passed all five phases, and Inspector → Run returned to that result.
+- With an isolated, two-level mock sequence, official Studio expanded each
+  call into its own Setup, Main and Teardown groups. The nested phase
+  inspector showed the source YAML and resolved Python under the sequence's
+  directory. Renaming a nested phase through its inspector changed only
+  the included sequence file; the procedure bytes did not change. The
+  cross-file editor and nested single-phase preview are still not implemented
+  in this branch.
+- Local Studio now contains a Run console fed by the same local runner as
+  the independent operator surface. Browser regression covers a full and a
+  scoped run using a simulated bench, switching to the inspector and back
+  without restarting, preserving a partially typed serial number across a
+  language switch, a failed test result, and returning from the scoped
+  result to the same inspector. In a separate browser check, the same
+  two-level mock project passed locally, ran the nested Python steps and
+  made no external requests. Operator-only mode cannot embed the page
+  and still exposes neither editing nor debug routes.
+- Remaining gaps include full cross-file authoring, richer plots and
+  multi-slot UI behavior, plus native Windows and ARM64 Raspberry Pi
+  acceptance. This is not a pixel-for-pixel or full workflow match.

@@ -75,6 +75,28 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.request('/api/run',headers={"Host":"example.com"})[0],403)
         self.assertFalse(self.request('/api/run')[1]['active'])
 
+    def assert_frame_policy(self,path,policy,ancestors):
+        conn=http.client.HTTPConnection("127.0.0.1",self.http.server_port,timeout=10)
+        try:
+            conn.request("GET",path)
+            response=conn.getresponse()
+            self.assertEqual(response.status,200)
+            self.assertEqual(response.getheader("X-Frame-Options"),policy)
+            self.assertIn("frame-ancestors "+ancestors+";",response.getheader("Content-Security-Policy"))
+            response.read()
+        finally:
+            conn.close()
+
+    def test_studio_console_frame_policy(self):
+        self.start()
+        self.assert_frame_policy("/operator/?studio=1","SAMEORIGIN","'self'")
+        self.assert_frame_policy("/operator/","DENY","'none'")
+        self.assert_frame_policy("/editor/?studio=1","DENY","'none'")
+
+    def test_operator_only_cannot_be_embedded(self):
+        self.start(operator_only=True)
+        self.assert_frame_policy("/operator/?studio=1","DENY","'none'")
+
     def test_real_operator_run(self):
         self.start(operator_only=True)
         self.assertEqual(self.request('/api/run',{})[0],200)

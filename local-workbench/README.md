@@ -37,6 +37,12 @@ loopback and serves only bundled assets; the editor validates candidate YAML
 before saving. The browser passes typed controls as JSON rather than executing
 the project's Python just to list functions. Use the designated test Run action
 only with trusted project code.
+The **Run** tab opens the local test console without leaving the editor.
+Switch back to **Inspector** without interrupting a run or losing the current
+scan form; **Run** returns to the existing session. The console uses the
+editor's language and theme. The standalone operator URL does not depend on
+Studio and is still the deployment entry point.
+
 
 For operator-only distribution, do not ship the editor directory or authoring
 dependencies. Launch with `--operator-only` and open the printed operator URL.

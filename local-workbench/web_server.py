@@ -354,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self,code,body,kind="application/json"):
+    def reply(self,code,body,kind="application/json",*,studio_frame=False):
         if not isinstance(body,bytes):
             body=json.dumps(body,ensure_ascii=False,allow_nan=False).encode()
         self.send_response(code)
@@ -362,9 +362,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length",str(len(body)))
         self.send_header("Cache-Control","no-store")
         self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("X-Frame-Options","DENY")
+        self.send_header("X-Frame-Options","SAMEORIGIN" if studio_frame else "DENY")
         self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy","default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+        ancestors = "'self'" if studio_frame else "'none'"
+        self.send_header("Content-Security-Policy",f"default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors {ancestors}; object-src 'none'; base-uri 'none'; form-action 'self'")
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -411,7 +412,10 @@ class Handler(BaseHTTPRequestHandler):
             asset=(WEB/parts[0]/file).resolve()
             if asset.parent != (WEB/parts[0]).resolve() or not asset.is_file():
                 return self.reply(404,{"error":"Not available"})
-            return self.reply(200,asset.read_bytes(),(mimetypes.guess_type(asset)[0] or "application/octet-stream")+"; charset=utf-8")
+            studio_frame = (not p.operator_only and parts[0] == "operator" and file == "index.html"
+                            and parse_qs(url.query).get("studio") == ["1"])
+            return self.reply(200,asset.read_bytes(),(mimetypes.guess_type(asset)[0] or "application/octet-stream")+"; charset=utf-8",
+                              studio_frame=studio_frame)
         except (OSError,ValueError,TypeError) as exc:
             return self.reply(400,{"error":str(exc)})
 

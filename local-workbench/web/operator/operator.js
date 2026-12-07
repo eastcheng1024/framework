@@ -9,9 +9,11 @@ Object.assign(words.en,{preview:"Main phase debug · not for production",preview
 Object.assign(words["zh-CN"],{preview:"主测试步骤调试 · 非产线测试",previewDone:"调试运行完成",backEditor:"返回序列编辑器"});
 function saved(key, fallback) { try {return localStorage.getItem(key) || fallback;} catch (_) {return fallback;} }
 function save(key, value) {try {localStorage.setItem(key, value);} catch (_) {}}
-let lang = saved("operator-language","en");
+const locationURL=new URL(location.href);
+const embedded=window.parent!==window && locationURL.searchParams.get("studio")==="1";
+let lang = embedded?saved("local-studio-language","en"):saved("operator-language","en");
 if (!words[lang]) lang="en";
-let dark = saved("operator-theme","light")==="dark";
+let dark = saved(embedded?"local-studio-theme":"operator-theme","light")==="dark";
 let sound = saved("operator-sound","off")==="on";
 let audio=null;
 let detailTab="phases";
@@ -44,7 +46,9 @@ function updateStrings() {
   document.documentElement.lang=lang;
   document.documentElement.dataset.theme=dark?"dark":"light";
   document.querySelectorAll("[data-i]").forEach(n=>n.textContent=t(n.dataset.i));
+  $("language").hidden=embedded;
   $("language").textContent=lang==="en"?"中文":"English";
+  $("theme").hidden=embedded;
   for(const [id,key] of [["open-details","details"],["close-details","close"],["sound","sound"],["theme",dark?"light":"dark"],["fullscreen","fullscreen"]]){
     $(id).title=t(key);$(id).setAttribute("aria-label",t(key));
   }
@@ -571,7 +575,7 @@ function render() {
           });line.append(copy);
         }
         if(report.childNodes.length)stage.append(report);
-        stage.append(preview?addAction(t("backEditor"),()=>location.assign("/editor/"),state.active):addAction(t("next"),start,state.active));
+        stage.append(preview?addAction(t("backEditor"),()=>embedded?window.parent.postMessage({type:"studio-inspector"},location.origin):location.assign("/editor/"),state.active):addAction(t("next"),start,state.active));
       } else if(mode==="running"){
         stage.append(el("div","eyebrow",t("newRun")),el("h1","",stopping?t("stopping"):t("running")));
       } else {
@@ -662,8 +666,16 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Escape"){if(!$("details").hidden)toggleDetails(false);return;}
   if(e.key==="Enter"&&!e.repeat&&!state.active&&!busy&&!e.target.closest?.("button,input,textarea,select")){e.preventDefault();start();}
 });
-const locationURL=new URL(location.href);
-if(locationURL.searchParams.get("autorun")==="1"){
+window.addEventListener("message",event=>{
+  if(!embedded || event.origin!==location.origin || event.source!==window.parent ||
+     event.data?.type!=="studio-locale" || !Object.hasOwn(words,event.data.language))return;
+  const next=event.data.language, nextDark=event.data.theme==="dark";
+  if(lang===next && dark===nextDark)return;
+  lang=next;dark=nextDark;
+  for(const p of state.prompts.values())p.dirty=true;
+  updateStrings();render();
+});
+if(!embedded && locationURL.searchParams.get("autorun")==="1"){
   autorun=true;locationURL.searchParams.delete("autorun");history.replaceState(null,"",locationURL);
 }
 updateStrings();render();poll();

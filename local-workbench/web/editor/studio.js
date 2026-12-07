@@ -82,13 +82,49 @@ function dirtyExit(){return !S.dirty||confirm(tr('discard'));}
 let toastTimer;
 function toast(message,error=false){const node=el('toast');node.hidden=false;node.classList.toggle('error',error);node.textContent=message;clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.hidden=true,5200);}
 function setButton(id,ico,text,fn){const b=el(id);b.replaceChildren(...(ico?[icon(ico)]:[]),text??'');b.onclick=fn;}
+let runVisible=false;
+const consoleFrame=()=>el('studio-operator');
+function syncConsoleLocale(){
+ const frame=consoleFrame();
+ frame.title=tr('openRunner');
+ if(frame.hasAttribute('src'))frame.contentWindow?.postMessage({type:'studio-locale',language:S.language,theme:S.theme},location.origin);
+}
+function showRun(visible){
+ runVisible=visible;
+ el('studio-run').hidden=!visible;
+ el('selection').hidden=visible;
+ el('content-scroll').hidden=visible;
+ renderToolbar();
+}
+function openConsole(){
+ const frame=consoleFrame();
+ if(!frame.hasAttribute('src')){
+  frame.src='/operator/?studio=1';
+  frame.hidden=false;
+ }
+ showRun(true);
+}
+consoleFrame().addEventListener('load',syncConsoleLocale);
+window.addEventListener('message',event=>{
+ if(event.origin===location.origin && event.source===consoleFrame().contentWindow && event.data?.type==='studio-inspector'){
+  showRun(false);
+  el('inspect').focus();
+ }
+});
 function renderToolbar(){
   setButton('files','file',tr('files'),filesDialog);el('files').append(icon('chevron'));
   el('connected').replaceChildren(icon('lock'),S.current?tr('connected'):tr('disconnected'));
   const st=el('status');st.className='ghost '+(S.error?'error':S.valid===true?'good':'muted');
   setButton('status',S.error?null:S.valid===true?'check':null,S.error?tr('issues'):S.valid===true?tr('valid'):S.dirty?tr('draft'):tr('validate'),()=>S.error?displayIssues():validate());
-  setButton('inspect','settings',tr('inspector'),()=>{el('content-scroll').scrollTop=0;});
-  setButton('run','play',tr('run'),runDialog);
+  setButton('inspect','settings',tr('inspector'),()=>showRun(false));
+  setButton('run','play',tr('run'),()=>consoleFrame().hasAttribute('src')?openConsole():runDialog());
+  for(const [id,active] of [['inspect',!runVisible],['run',runVisible]]){
+    el(id).classList.toggle('active',active);
+    el(id).setAttribute('aria-pressed',String(active));
+  }
+  setButton('studio-run-full','play',tr('localRun'),runDialog);
+  el('studio-run-full').disabled=S.busy;
+  syncConsoleLocale();
   setButton('theme','sun','',()=>{S.theme=S.theme==='light'?'dark':'light';localStorage.setItem('local-studio-theme',S.theme);render();});
   el('theme').title=tr('theme');
   setButton('save','disk',tr('save'),()=>save());el('save').disabled=S.busy||!S.current||!S.dirty;
@@ -98,7 +134,7 @@ function renderToolbar(){
   document.documentElement.dataset.theme=S.theme;
   document.title=tr('workbench')+(S.current?' · '+(stateDoc().name||S.current.filename||''):'');
 }
-function choose(kind,index=null){S.selected={kind,index};el('content-scroll').scrollTop=0;render();}
+function choose(kind,index=null){if(runVisible)showRun(false);S.selected={kind,index};el('content-scroll').scrollTop=0;render();}
 function stageItems(k){const x=stateDoc()[k];return Array.isArray(x)?x:[];}
 function navRow(kind,index,v){
   const isUnit=kind==='unit', isPlug=kind==='plugs';
@@ -499,7 +535,7 @@ async function previewPhase(p){
  });
  const confirm=actions('play',tr('previewStart'),async()=>{
     confirm.disabled=true;
-    try{await api('/api/run',{phase_key:scope.phase_key,revision,scope});location.assign('/operator/');}
+    try{await api('/api/run',{phase_key:scope.phase_key,revision,scope});el('modal').close();openConsole();}
     catch(error){toast(error.message,true);confirm.disabled=false;}
  },'solid');
  openDialog(tr('previewTitle'),tr('previewWarning'),stageSections,[actions(null,tr('cancel'),()=>el('modal').close()),confirm],true);
@@ -518,7 +554,11 @@ function runDialog(){
  actions('play',tr('openRunner'),async()=>{
   el('modal').close();
   if(S.dirty&&!await save(false))return;
-  location.assign('/operator/?autorun=1');
+  if(S.dirty)return;
+  S.busy=true;renderToolbar();
+  try{await api('/api/run',{});openConsole();}
+  catch(e){toast(e.message,true);}
+  finally{S.busy=false;renderToolbar();}
  },'solid')]);
 }
 el('language').onchange=()=>{const next=el('language').value;if(document.activeElement!==el('language'))document.activeElement?.blur();S.language=next;localStorage.setItem('local-studio-language',S.language);render();};
