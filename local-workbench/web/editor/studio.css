@@ -14,3 +14,5 @@ dialog{border:1px solid var(--edge);border-radius:14px;color:var(--ink);backgrou
 @media(max-width:1000px){#columns{grid-template-columns:minmax(0,1fr);max-width:710px}#outline{display:none}}@media(max-width:650px){#workspace{grid-template-columns:138px minmax(0,1fr)}#toolbar{grid-template-columns:1fr auto} .tools.mid{display:none}#connected{display:none}#columns{padding:13px 8px;gap:0}.card{padding:8px}.entry,.subcard .entry{grid-template-columns:1fr;gap:1px}.project-line{display:block}.nav-row .mono{display:none}}
 
 @media(min-width:1001px){.tools.mid{transform:translateX(8.5vw)}}
+
+.preview-stage{border:1px solid var(--subtle);border-radius:8px;padding:10px 14px}.preview-stage>p{margin:7px 0 0}.preview-stage>ul{margin:6px 0;padding-left:1.5em}.preview-stage li+li{margin-top:5px}.preview-stage .pill{margin-left:6px}

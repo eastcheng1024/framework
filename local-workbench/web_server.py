@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
+from plug_debug import DebugSession, DebugConflict
 
 WEB = Path(__file__).resolve().parent / "web"
 MAX_PAYLOAD = 2 * 1024 * 1024
@@ -115,11 +116,13 @@ class Project:
         self.path, self.runner, self.interpreter, self.reports = procedure, runner, interpreter, reports
         self.operator_only = operator_only
         self.lock = threading.RLock()
+        self.debugger = None if operator_only else DebugSession(self)
         self.events = deque(maxlen=MAX_EVENTS)
         self.cursor = 0
         self.child = None
         self.report = None
         self.generation = 0
+        self.run_scope = None
         self.cached_procedure = (None, self.path.stem)
 
     def current(self):
@@ -155,6 +158,8 @@ class Project:
 
     def save(self, payload, save=True):
         with self.lock:
+            if save and self.debugger and self.debugger.busy:
+                raise Conflict("Disconnect the plug debugger before editing the procedure")
             if self.child is not None and save:
                 raise Conflict("A test is running. Stop it before editing the procedure.")
             before = self.path.read_bytes()
@@ -208,20 +213,77 @@ class Project:
         self.cursor += 1
         self.events.append((self.cursor, item))
 
-    def start(self):
+    def phase_preview(self, payload):
+        if self.operator_only:
+            raise Conflict("Main phase previews are not available in operator-only mode")
         with self.lock:
             if self.child is not None:
                 raise Conflict("A test is already running")
+            return self._phase_preview(payload)
+
+    def _phase_preview(self, payload):
+        # Shared by the planning request and launch; caller holds self.lock.
+        phase_key, phase_name = payload.get("phase_key"), payload.get("phase_name")
+        target = phase_key if phase_key is not None else phase_name
+        if ((phase_key is None) == (phase_name is None) or not isinstance(target, str)
+                or not target.strip() or len(target) > 400 or "\x00" in target):
+            raise ValueError("Provide one valid Main phase key or name")
+        self._require_revision(payload)
+        result = subprocess.run(
+            [str(self.runner), "preview-plan", str(self.path), str(self.interpreter),
+             "--phase-name" if phase_key is None else "--phase-key", target],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25,
+            cwd=self.path.parent,
+        )
+        scope, error = None, None
+        for line in result.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "phase_preview_scope":
+                scope = event.get("scope")
+            elif event.get("type") == "local_error":
+                error = event.get("error")
+        if result.returncode or not isinstance(scope, dict) or scope.get("mode") != "phase_preview":
+            raise ValueError(error or result.stderr.strip() or "Could not plan the Main phase preview")
+        self._require_revision(payload)
+        return scope
+
+    def _require_revision(self, payload):
+        if payload.get("revision") != hashlib.sha256(self.path.read_bytes()).hexdigest():
+            raise Conflict("Procedure changed. Reload it before previewing or starting a phase.")
+
+    def start(self, payload=None):
+        payload = {} if payload is None else payload
+        with self.lock:
+            if self.debugger and self.debugger.busy:
+                raise Conflict("Disconnect the plug debugger before running a test")
+            if self.child is not None:
+                raise Conflict("A test is already running")
+            partial = "phase_key" in payload or "phase_name" in payload
+            if (payload and not partial) or (partial and not set(payload) <= {"phase_key","phase_name","revision","scope"}):
+                raise ValueError("Invalid run options; a full run expects an empty object")
+            if partial and self.operator_only:
+                raise Conflict("Main phase previews are not available in operator-only mode")
+            scope = self._phase_preview(payload) if partial else None
+            if scope is not None and payload.get("scope") != scope:
+                raise Conflict("The phase scope changed. Review the preview before starting.")
             self.report = None
             self.events.clear()
             self.generation += 1
+            self.run_scope = scope
             args = [str(self.runner),"run",str(self.path),str(self.interpreter),str(self.reports),"--interactive"]
+            if scope:
+                args.extend(["--phase-key", scope["phase_key"]])
             child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, encoding="utf-8",errors="replace")
             self.child = child
-            self.add({"type":"local_start","generation":self.generation})
+            mode = "phase_preview" if scope else "full"
+            self.add({"type":"local_start","generation":self.generation,
+                      "mode":mode,"phase_key":scope["phase_key"] if scope else None})
             threading.Thread(target=self.consume, args=(child,), daemon=True).start()
-            return {"ok": True, "generation": self.generation}
+            return {"ok": True, "generation": self.generation, "mode": mode, "scope": scope}
 
     def consume(self, child):
         try:
@@ -273,7 +335,9 @@ class Project:
                 self.cached_procedure = (stamp,procedure)
             return {"procedure":procedure,"active":self.child is not None, "cursor":self.cursor,
                     "events":[item for seq,item in self.events if seq>after],"report":self.report,
-                    "generation":self.generation}
+                    "generation":self.generation,"scope":self.run_scope,
+                    "mode":"phase_preview" if self.run_scope else "full",
+                    "phase_key":self.run_scope["phase_key"] if self.run_scope else None}
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -327,6 +391,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200,p.status(max(0,int(parse_qs(url.query).get("after",["0"])[0]))))
             if url.path=="/api/procedure" and not p.operator_only:
                 return self.reply(200,p.current())
+            if p.debugger and url.path=="/api/debug/state":
+                return self.reply(200,p.debugger.status())
+            if p.debugger and url.path=="/api/debug/plugs":
+                return self.reply(200,{"plugs":list(p.debugger.declared().values())})
             path=unquote(url.path)
             if path=="/":
                 self.send_response(302)
@@ -335,7 +403,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             parts=path.strip("/").split("/")
-            if len(parts) not in (1,2) or parts[0] not in ("editor","operator") or (p.operator_only and parts[0]!="operator"):
+            if len(parts) not in (1,2) or parts[0] not in ("editor","operator","debugger") or (p.operator_only and parts[0]!="operator"):
                 return self.reply(404,{"error":"Not available"})
             file=parts[1] if len(parts)==2 else "index.html"
             if file in (".","..") or "\\" in file or Path(file).suffix not in (".html",".js",".css",".svg"):
@@ -353,9 +421,12 @@ class Handler(BaseHTTPRequestHandler):
         p=self.server.project
         if self.headers.get_content_type()!="application/json":
             return self.reply(415,{"error":"Expected JSON"})
-        paths={"/api/run":lambda _:p.start(),"/api/input":p.respond}
+        paths={"/api/run":p.start,"/api/input":p.respond}
         if not p.operator_only:
-            paths.update({"/api/procedure":p.save,"/api/yaml":p.save,"/api/validate":lambda x:p.save(x,False)})
+            paths.update({"/api/procedure":p.save,"/api/yaml":p.save,"/api/validate":lambda x:p.save(x,False),"/api/phase-preview":p.phase_preview})
+        if p.debugger:
+            paths.update({"/api/debug/connect":p.debugger.start,"/api/debug/call":p.debugger.call,
+                          "/api/debug/disconnect":p.debugger.disconnect})
         endpoint=paths.get(urlsplit(self.path).path)
         if not endpoint:
             return self.reply(404,{"error":"Not available"})
@@ -367,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data,dict):
                 return self.reply(400,{"error":"Expected JSON object"})
             return self.reply(200,endpoint(data))
-        except Conflict as exc:
+        except (Conflict,DebugConflict) as exc:
             return self.reply(409,{"error":str(exc)})
         except (OSError,ValueError,TypeError,subprocess.TimeoutExpired) as exc:
             return self.reply(400,{"error":str(exc)})
@@ -399,6 +470,14 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            if project.debugger and project.debugger.busy:
+                try:
+                    child=project.debugger.child
+                    project.debugger.disconnect({})
+                    if child:
+                        child.wait(timeout=30)
+                except (DebugConflict,subprocess.TimeoutExpired):
+                    print("Debugger cleanup could not be confirmed; check the device.",file=sys.stderr,flush=True)
             with project.lock:
                 child=project.child
             if child is not None:

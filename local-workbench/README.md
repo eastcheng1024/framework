@@ -135,3 +135,25 @@ set `TP_BROWSER` to a Chromium/Chrome executable. With that and
 `TP_LOCAL_RUNNER` set, the same test command also exercises real editor edits,
 bilingual switching, YAML save, the operator's serial form and an actual
 engine FAIL from the edited numeric validator. No dashboard is involved.
+
+### Development-only debugging
+
+Build the two local binaries for development (Windows produces `.exe` files):
+
+```sh
+cargo build --locked --release --features local-only --bin tofupilot-local --bin tofupilot-plug-debug
+```
+
+- In the editor, choose a **Main** phase and select **Run this phase**. Review
+  its setup, dependency closure, target, teardown, and configured slots before
+  starting. The operator surface labels it a debug run and the reports live
+  under `phase-previews/`. This is not an isolated raw Python function call.
+- A plug with an explicit YAML key has a **Plug debugger** action. Connect
+  opens one real, persistent plug instance; inspect the methods, enter typed
+  arguments, and call them. Disconnect ends the session. A procedure cannot
+  run while the debugger owns the instrument. A response timeout or process
+  exit does not itself guarantee hardware is safe.
+- Do not ship the debugger binary or debugger assets to production. Operator-only
+  mode refuses these UI/API routes. Continue to run only trusted local Python.
+
+Reference and caveats: [debugger design](debugger-design.md).

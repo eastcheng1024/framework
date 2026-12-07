@@ -61,3 +61,8 @@ json-schema = ["dep:schemars", "station-protocol/json-schema"]
 name = "tofupilot-local"
 path = "src/bin/local.rs"
 required-features = ["local-only"]
+
+[[bin]]
+name = "tofupilot-plug-debug"
+path = "src/bin/plug_debug.rs"
+required-features = ["local-only"]

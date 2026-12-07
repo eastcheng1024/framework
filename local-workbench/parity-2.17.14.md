@@ -43,3 +43,22 @@ ARM64 Raspberry Pi deployment. Exercise PASS, FAIL, errors, timeout and
 operator stop separately. A screen that looks similar is not enough: compare
 the resulting YAML, observed engine events, teardown and local report in
 each scenario.
+
+## Debugging verification
+
+Official Studio was exercised with a mock bench on a local browser: plug
+selection → Run → Connect → call → Disconnect; Main phase selection →
+Run → Run this phase → result. REA 7.0.0 was run in a separate workspace
+on two browser-served JavaScript bundles to examine their structure.
+This is a bounded static view, not original source recovery or proof that
+all controls and UI states have been covered. Vendor bundles are not
+included in this branch.
+
+The local implementation passes a browser check for opening the debugger
+from the editor, connecting a simulated instrument, reading 5 V and
+disconnecting. A separate real service regression verifies stateful reads
+and setter calls, input rejection, run exclusion and cleanup. The
+single-phase preview and execution were checked for closure, no unrelated
+Main phases, disabled target rejection and separate debug reports. The
+current preview runs the configured slots shown in its confirmation; it
+does not yet support selecting a subset of slots. See [debugger design](debugger-design.md).

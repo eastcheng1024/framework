@@ -3,10 +3,11 @@
 use execution_engine::{
     identify,
     job::Outcome,
-    orchestrator::Orchestrator,
+    orchestrator::{partial_main_phase_set, Orchestrator},
     procedure::{
         loader::{load_procedure_definition, load_procedure_definition_with},
-        PythonPackageLocator, UnitConfig,
+        schema::PhaseDefinition,
+        ProcedureDefinition, PythonPackageLocator, UnitConfig,
     },
     ui::{channels, validate_response, UI_RESPONSE_CHANNELS},
     EventSink, ExecutionEvent, IdentifyHost, IdentifyHostError, PromptRequest, SlotRef,
@@ -181,27 +182,96 @@ async fn resolve_units(
     Ok(identities)
 }
 
-async fn run(
-    path: &Path,
-    python: PathBuf,
-    dir: &Path,
-    output: Arc<Output>,
-) -> Result<Option<Outcome>, String> {
-    // Do not resolve symlinks: venv/bin/python is often a symlink but its
-    // own path is needed by Python to find pyvenv.cfg and site packages.
+fn load_for_run(path: &Path, python: PathBuf) -> Result<(ProcedureDefinition, PathBuf), String> {
+    // Resolve the absolute path, but not symlinks: venv/bin/python often
+    // links to the base interpreter and requires its own path.
     let python = std::path::absolute(python).map_err(|e| format!("Python executable: {e}"))?;
     if let Some(error) = execution_engine::path_utils::diagnose_interpreter(&python) {
         return Err(error);
     }
     let procedure = load_procedure_definition_with(path, &PythonPackageLocator::new(&python))?;
+    Ok((procedure, python))
+}
+
+fn preview_scope(
+    procedure: &ProcedureDefinition,
+    target: &str,
+    by_name: bool,
+) -> Result<Value, String> {
+    let mut matches = procedure.main.iter().filter(|phase| {
+        if by_name {
+            phase.source.is_none() && phase.name == target
+        } else {
+            phase.key == target
+        }
+    });
+    let selected = matches.next().ok_or_else(|| {
+        format!("'{target}' is not a Main phase. Only individual Main phases can be debugged.")
+    })?;
+    if matches.next().is_some() {
+        return Err(format!(
+            "Multiple Main phases match '{target}'. Set and use an explicit key."
+        ));
+    }
+    if selected.should_skip() {
+        return Err(format!(
+            "Main phase '{}' is disabled or skipped",
+            selected.key
+        ));
+    }
+    let keys = partial_main_phase_set(procedure, &selected.key)?;
+    let item = |phase: &PhaseDefinition| {
+        json!({
+            "key": phase.key,
+            "name": phase.name,
+            "enabled": !phase.should_skip(),
+            "target": phase.key == selected.key,
+        })
+    };
+    Ok(json!({
+        "mode": "phase_preview",
+        "phase_key": selected.key,
+        "setup": procedure.setup.iter().map(item).collect::<Vec<_>>(),
+        "main": procedure.main.iter().filter(|phase| keys.contains(&phase.key)).map(item).collect::<Vec<_>>(),
+        "teardown": procedure.teardown.iter().map(item).collect::<Vec<_>>(),
+    }))
+}
+
+async fn run(
+    path: &Path,
+    python: PathBuf,
+    dir: &Path,
+    output: Arc<Output>,
+    phase: Option<&str>,
+) -> Result<Option<Outcome>, String> {
+    let (procedure, python) = load_for_run(path, python)?;
+    // Refuse an invalid/disabled selection before reporting, spawning
+    // Python workers, or asking the operator to connect anything.
+    let scope = phase
+        .map(|key| preview_scope(&procedure, key, false))
+        .transpose()?;
+    let targets = phase.map(str::to_string).into_iter().collect::<Vec<_>>();
     let execution = procedure.execution.clone().unwrap_or_default();
     let run_id = uuid::Uuid::new_v4().to_string();
-    let report_dir = dir.join(&run_id);
+    let report_dir = if scope.is_some() {
+        dir.join("phase-previews")
+    } else {
+        dir.to_path_buf()
+    }
+    .join(&run_id);
     fs::create_dir_all(report_dir.join("attachments")).map_err(|e| e.to_string())?;
     let report_path = report_dir.join("events.ndjson");
     let report_file = File::create(&report_path).map_err(|e| format!("Local report: {e}"))?;
     *output.report.lock().expect("report lock") = Some(Ok(report_file));
-    output.event(json!({"type":"local_run","run_id":run_id,"report":report_path}));
+    let mode = if scope.is_some() {
+        "phase_preview"
+    } else {
+        "full"
+    };
+    output.event(json!({
+        "type":"local_run","run_id":run_id,"report":report_path,
+        "mode":mode,"phase_key":phase,"scope":scope
+    }));
     let (tx, mut rx) = watch::channel(false);
     // Blocking stdio on a dedicated thread avoids Tokio waiting for an
     // open operator pipe to reach EOF when the run has already finished.
@@ -233,7 +303,7 @@ async fn run(
     let result = async {
         engine.initialize().await?;
         engine
-            .submit_procedure(slot_keys, execution.strategy, identities, &[])
+            .submit_procedure(slot_keys, execution.strategy, identities, &targets)
             .await?;
         tokio::select! {
                 stats = engine.execute_all() => stats.and_then(|s| {
@@ -255,7 +325,7 @@ async fn run(
     let cleanup = engine.shutdown().await;
     let outcome = result?;
     cleanup?;
-    output.event(json!({"type":"local_outcome","outcome":outcome}));
+    output.event(json!({"type":"local_outcome","outcome":outcome,"mode":mode,"phase_key":phase}));
     Ok(outcome)
 }
 
@@ -279,12 +349,31 @@ async fn main() {
     let result = match args.as_slice() {
         [command, path] if command == "validate" =>
             load_procedure_definition(Path::new(path)).map(|_| Some(Outcome::Pass)),
-        [command, path, python, dir, mode] if command == "run" && mode == "--interactive" =>
-            match execution_engine::path_utils::canonicalize_for_spawn(Path::new(path)) {
-                Ok(path) => run(&path, python.into(), Path::new(dir), output.clone()).await,
-                Err(e) => Err(e.to_string()),
-            },
-        _ => Err("Usage: tofupilot-local validate PROCEDURE | run PROCEDURE PYTHON REPORT_DIR --interactive".into()),
+        [command, path, python, target_mode, target] if command == "preview-plan"
+            && (target_mode == "--phase-key" || target_mode == "--phase-name") => {
+            let target = target.to_str().ok_or("Phase selector must be UTF-8");
+            execution_engine::path_utils::canonicalize_for_spawn(Path::new(path))
+                .map_err(|error| error.to_string())
+                .and_then(|path| load_for_run(&path, python.into()))
+                .and_then(|(procedure, _)| preview_scope(&procedure, target?, target_mode == "--phase-name"))
+                .map(|scope| {
+                    output.event(json!({"type":"phase_preview_scope","scope":scope}));
+                    Some(Outcome::Pass)
+                })
+        }
+        [command, path, python, dir, mode, options @ ..] if command == "run" && mode == "--interactive" => {
+            let target: Result<Option<&str>, String> = match options {
+                [] => Ok(None),
+                [flag, key] if flag == "--phase-key" => key.to_str().map(Some).ok_or_else(|| "Phase key must be UTF-8".into()),
+                _ => Err("Expected optional --phase-key MAIN_PHASE_KEY".into()),
+            };
+            match (execution_engine::path_utils::canonicalize_for_spawn(Path::new(path)), target) {
+                (Ok(path), Ok(phase)) => run(&path, python.into(), Path::new(dir), output.clone(), phase).await,
+                (Err(e), _) => Err(e.to_string()),
+                (_, Err(e)) => Err(e),
+            }
+        }
+        _ => Err("Usage: tofupilot-local validate PROCEDURE | preview-plan PROCEDURE PYTHON (--phase-key|--phase-name) TARGET | run PROCEDURE PYTHON REPORT_DIR --interactive [--phase-key KEY]".into()),
     };
     if let Err(error) = &result {
         output.event(json!({"type":"local_error","error":error}));

@@ -43,6 +43,8 @@ const EN = {
 const ZH = {
   files:'文件', connected:'已连接', disconnected:'未连接', valid:'校验通过', issues:'校验问题', draft:'有未保存修改', inspector:'检查器', run:'运行', save:'保存', theme:'切换主题', workbench:'序列工作台', local:'本地', undo:'撤销', redo:'重做', yaml:'编辑 YAML', reload:'从磁盘重新加载', project:'测试流程', footer:'本地开发模式', plugs:'插件', setup:'准备', main:'主测试', teardown:'收尾', identify:'识别产品', add:'添加', phase:'步骤', sequence:'子序列', plug:'插件', unit:'产品', choose:'在左侧序列中选择步骤、插件或产品识别，然后在这里编辑。', properties:'属性', name:'名称', key:'键', description:'描述', runtime:'运行方式', python:'Python', file:'文件', 'function':'函数', 'class':'类', copy:'复制位置', args:'参数', cfg:'配置', scope:'作用域', slot:'工位', execution:'整次运行', station:'测试站', control:'控制流程', deps:'依赖步骤', timeout:'超时', noTimeout:'无超时', retry:'重试次数', retryDelay:'重试延迟', operator:'操作员界面', wait:'等待操作员', panel:'面板文件', noUi:'暂无操作员组件。', components:'组件', measurements:'测量项', noMeasurements:'暂无测量项。', unitName:'单位', validators:'校验器', validator:'校验器', addValidator:'添加校验器', expected:'期望值', aggregation:'聚合项', aggregations:'聚合项', chart:'图表', addX:'添加 X 轴', addY:'添加 Y 轴', axis:'坐标轴', type:'类型', label:'标签', required:'必填', default:'默认值', selected:'请选择…', serial:'序列号', part:'料号', revision:'版本号', batch:'批次号', operated:'操作员', auto:'自动识别', locked:'锁定值', placeholder:'占位文字', prefix:'前缀', suffix:'后缀', minLength:'最小长度', maxLength:'最大长度', pattern:'正则表达式', patternMessage:'不匹配提示', subunits:'子产品', cancel:'取消', close:'关闭', remove:'删除', removeConfirm:'删除当前项目？', addPhase:'添加至', addHelp:'可以添加单个步骤，也可以通过 uses: 引用另一个 YAML 子序列。', placeholderPhase:'测量电压', keyHint:'键值会由名称生成。', inspectHint:'添加后打开检查器，可立即配置。', path:'子序列文件', set:'设置', boolean:'布尔值', number:'数字', text:'文字', json:'JSON', value:'值', onPage:'本页目录', untouched:'尚未保存', saved:'已保存到本地', reloaded:'已从磁盘重新加载', discard:'丢弃尚未保存的修改？', validate:'校验', editRaw:'编辑 YAML', workers:'并行工作数', strategy:'策略', slots:'工位', failure:'首次失败', env:'环境变量', actions:'步骤结束后', selectFile:'选择 Python 文件', noSymbol:'选择函数', parametersHelp:'参数写入 with:。框架注入值、插件及前序步骤结果不会列在这里。', available:'可用字段', environment:'环境', include:'引用', saveFirst:'运行前正在保存…', empty:'暂无内容', loading:'正在加载测试流程…', exec:'可执行程序', cmd:'命令', argList:'参数列表', none:'不执行代码', orderUp:'上移', orderDown:'下移', addArgument:'添加参数', addKey:'添加键', note:'可选', minimum:'最小值', maximum:'最大值', step:'步长', bind:'绑定', options:'选项', version:'版本', runtimeValue:'运行值', axes:'图表坐标轴', deleteAxis:'删除轴', format:'显示格式', moveStage:'移动到阶段', sequenceFiles:'子序列文件', noSequence:'此项目中没有子序列 YAML', noCopy:'无法复制位置', copied:'已复制位置', localRun:'本地运行', statusRunning:'已打开执行界面', retryInvalid:'请输入有效 JSON', enterKey:'请输入不重复的键', newPlug:'新插件', enable:'启用', enabled:'启用', details:'详情', openRunner:'打开执行界面', fileChanged:'文件已在磁盘上变更'
 };
+Object.assign(EN,{previewPhase:"Run this phase",previewTitle:"Main phase debug run",previewWarning:"Debug only, not a production test. The selected Main phase, its dependency closure, and the listed setup and teardown stages may operate the configured devices. Unrelated Main phases will not run. Review the scope before starting.",previewStart:"Start debug run",previewEmpty:"None",previewDisabled:"Disabled (skipped)",previewTarget:"Selected",previewDirty:"Save and validate edits before running this phase.",plugDebugger:"Plug debugger",plugKeyRequired:"Set an explicit plug key before opening the debugger."});
+Object.assign(ZH,{previewPhase:"单独运行此步骤",previewTitle:"主测试步骤调试",previewWarning:"此运行仅用于调试，不是产线测试。仅运行选中的主测试步骤、它所依赖的步骤，以及下列准备和收尾步骤。这些步骤可能操作已配置的设备；无关的主测试步骤不会运行。请确认范围后再开始。",previewStart:"开始调试",previewEmpty:"无",previewDisabled:"已禁用（跳过）",previewTarget:"已选中",previewDirty:"请先保存并校验修改，再运行此步骤。",plugDebugger:"插件调试器",plugKeyRequired:"请先为插件设置一个明确的键。"});
 const STAGES=['setup','main','teardown'];
 const S={language:localStorage.getItem('local-studio-language')||'en',theme:localStorage.getItem('local-studio-theme')||'light',view:null,current:null,selected:null,undo:[],redo:[],dirty:false,valid:null,error:'',closed:new Set(),openRows:new Set(),busy:false,drag:null};
 const tr=k=>(S.language==='zh-CN'?ZH:EN)[k]||EN[k]||k;
@@ -147,6 +149,10 @@ function renderSelection(){
   const k=isStage?(o.uses?'sequence':'phase'):s.kind==='plugs'?'plug':s.kind==='unit'?'unit':'project';
   bar.replaceChildren(icon(k==='plug'?'plug':k==='unit'?'identity':'phase'),make('span',{class:'label'},tr(k).toLocaleUpperCase()),make('span',{},s.kind==='unit'?tr('identify'):o.name||o.uses||tr(k)));
   if(isStage)bar.append(make('span',{class:'pill'},tr(s.kind)),toggle(o.enabled!==false,on=>patch([...p,'enabled'],on?undefined:false)));
+  if(s.kind==='main'&&!o.uses)bar.append(actions('play',tr('previewPhase'),()=>previewPhase(p),'ghost',{
+    disabled:o.enabled===false||o.result==='skip',title:tr('previewPhase')
+  }));
+  if(s.kind==='plugs')bar.append(actions('settings',tr('plugDebugger'),()=>openPlugDebugger(p),'ghost'));
   if(isItem){bar.append(make('span',{class:'spacer'}),actions(null,'↑',()=>move(s.kind,s.index,s.index-1),'ghost icon-only',{title:tr('orderUp'),disabled:s.index===0}),actions(null,'↓',()=>move(s.kind,s.index,s.index+1),'ghost icon-only',{title:tr('orderDown'),disabled:s.index===stageItems(s.kind).length-1}),actions('trash','',()=>confirmDelete(p),'ghost icon-only error',{title:tr('remove'),'aria-label':tr('remove')}));}
 }
 function confirmDelete(path){
@@ -470,6 +476,40 @@ function rawDialog(){
  openDialog(tr('editRaw'),S.current.filename,[yaml],[actions(null,tr('cancel'),()=>el('modal').close()),actions('disk',tr('save'),async()=>{
   try{const before=clone(stateDoc()),result=await api('/api/yaml',{yaml:yaml.value,revision:S.current.revision});S.undo.push({document:before,selected:S.selected});S.redo=[];el('modal').close();setState(result);toast(tr('saved'));}catch(e){toast(e.message,true);}
  },'solid')],true);
+}
+async function previewPhase(p){
+ if(!S.current||S.busy)return;
+ document.activeElement?.blur();
+ const phase=valueAt(p);
+ if(!phase||p[0]!=='main'||phase.uses||phase.enabled===false||phase.result==='skip')return;
+ if(S.dirty){toast(tr('previewDirty'),true);return;}
+ const selector=phase.key?{phase_key:phase.key}:{phase_name:phase.name};
+ const revision=S.current.revision;
+ let scope;
+ try{scope=await api('/api/phase-preview',{...selector,revision});}
+ catch(error){toast(error.message,true);return;}
+ const stageSections=STAGES.map(stage=>{
+  const entries=scope[stage]||[];
+  return make('section',{class:'preview-stage'},make('strong',{},tr(stage)),
+   entries.length?make('ul',{},...entries.map(item=>make('li',{},
+    item.name+(item.key!==item.name?' ('+item.key+')':''),
+    item.target?make('strong',{class:'pill'},tr('previewTarget')):null,
+    item.enabled===false?make('span',{class:'pill muted'},tr('previewDisabled')):null
+   ))):make('p',{class:'muted'},tr('previewEmpty')));
+ });
+ const confirm=actions('play',tr('previewStart'),async()=>{
+    confirm.disabled=true;
+    try{await api('/api/run',{phase_key:scope.phase_key,revision,scope});location.assign('/operator/');}
+    catch(error){toast(error.message,true);confirm.disabled=false;}
+ },'solid');
+ openDialog(tr('previewTitle'),tr('previewWarning'),stageSections,[actions(null,tr('cancel'),()=>el('modal').close()),confirm],true);
+}
+function openPlugDebugger(p){
+ document.activeElement?.blur();
+ const plug=valueAt(p);
+ if(S.dirty){toast(tr('previewDirty'),true);return;}
+ if(!plug?.key){toast(tr('plugKeyRequired'),true);return;}
+ location.assign('/debugger/?plug='+encodeURIComponent(plug.key));
 }
 function runDialog(){
  if(!S.current)return;

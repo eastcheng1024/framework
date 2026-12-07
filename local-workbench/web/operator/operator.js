@@ -5,6 +5,8 @@ const words = {
   en: {station:"STATION", stationValue:"LOCAL", procedure:"PROCEDURE", next:"Next unit", start:"Start test", newRun:"NEW RUN", identify:"Identify the unit", ready:"Ready", starting:"Starting", waiting:"Waiting for your input", running:"Testing", complete:"Run complete", stopped:"Stopped", progressLabel:"phases", phases:"Phases", logs:"Logs", details:"Details", stop:"Stop", stopping:"Stopping", continue:"Continue", noLogs:"No logs yet", noPhases:"No phases yet", report:"Local report", reportError:"Report not saved", copy:"Copy", copied:"Copied", connection:"Cannot connect to the local runner", local:"Local execution · no external service", sound:"Sound", dark:"Switch to dark theme", light:"Switch to light theme", fullscreen:"Fullscreen", close:"Close details", unknown:"Unknown procedure", failure:"The runner ended without a verdict", current:"Current phase", choose:"Select an option"},
   "zh-CN": {station:"工站", stationValue:"本地", procedure:"流程", next:"下一件", start:"开始测试", newRun:"新测试", identify:"识别待测件", ready:"就绪", starting:"正在启动", waiting:"等待你的输入", running:"测试中", complete:"测试完成", stopped:"已停止", progressLabel:"个步骤", phases:"步骤", logs:"日志", details:"详情", stop:"停止", stopping:"正在停止", continue:"继续", noLogs:"暂无日志", noPhases:"暂无步骤", report:"本地日志", reportError:"日志未保存", copy:"复制", copied:"已复制", connection:"无法连接本地执行器", local:"本地执行 · 不使用外部服务", sound:"声音提示", dark:"切换深色主题", light:"切换浅色主题", fullscreen:"全屏", close:"关闭详情", unknown:"未知流程", failure:"执行器结束，未返回测试结论", current:"当前步骤", choose:"请选择"},
 };
+Object.assign(words.en,{preview:"Main phase debug · not for production",previewDone:"Debug run complete",backEditor:"Back to sequence editor"});
+Object.assign(words["zh-CN"],{preview:"主测试步骤调试 · 非产线测试",previewDone:"调试运行完成",backEditor:"返回序列编辑器"});
 function saved(key, fallback) { try {return localStorage.getItem(key) || fallback;} catch (_) {return fallback;} }
 function save(key, value) {try {localStorage.setItem(key, value);} catch (_) {}}
 let lang = saved("operator-language","en");
@@ -16,7 +18,7 @@ let detailTab="phases";
 let generation=null, cursor=0, busy=false, stopping=false, polling=false, proc="", transient="", autorun=false;
 let state;
 function reset() {
-  state={active:false, outcome:null, expected:0, plan:null, prompts:new Map(), phases:new Map(), plugs:new Map(), measurements:new Map(), units:new Map(), logs:[], total:0, done:0, start:null, end:null, report:null, reportError:null, slots:{}, error:null};
+  state={mode:"full",phaseKey:null,active:false, outcome:null, expected:0, plan:null, prompts:new Map(), phases:new Map(), plugs:new Map(), measurements:new Map(), units:new Map(), logs:[], total:0, done:0, start:null, end:null, report:null, reportError:null, slots:{}, error:null};
   cursor=0; stopping=false;
 }
 reset();
@@ -168,19 +170,21 @@ async function poll() {
     let hadOutcome=state.outcome;
     for(const event of result.events||[])handle(event);
     state.active=!!result.active;
+    state.mode=result.mode==="phase_preview"?"phase_preview":"full";
+    state.phaseKey=state.mode==="phase_preview"?result.phase_key:null;
     if(!state.active && state.error && !state.outcome)state.outcome="error";
     if(!hadOutcome && state.outcome)playSound(state.outcome);
     if(result.report)state.report=result.report;
     if(Number.isInteger(result.cursor))cursor=result.cursor;
     if(transient===t("connection"))transient="";
     render();
-    if(autorun){autorun=false;if(!state.active)await start();}
+    if(autorun){autorun=false;if(!state.active)await start(true);}
   } catch(error) {
     showError(error.message||t("connection"));
   } finally {polling=false;setTimeout(poll,state.active?180:500);}
 }
-async function start(){
-  if(state.active||busy)return;
+async function start(fullOverride=false){
+  if(state.active||busy||(state.mode==="phase_preview"&&fullOverride!==true))return;
   busy=true;transient="";render();
   try{
     const result=await post("/api/run",{});
@@ -515,6 +519,9 @@ function renderFooter(){
 }
 let screenMode="", screenKey="";
 function render() {
+  const preview=state.mode==="phase_preview";
+  const badge=$("preview-badge");badge.hidden=!preview;
+  if(preview)badge.textContent=t("preview")+(state.phaseKey?" · "+state.phaseKey:"");
   const main=$("screen");
   if(state.prompts.size && !state.outcome){
     if(screenMode!=="prompt"){main.replaceChildren();screenMode="prompt";}
@@ -533,11 +540,12 @@ function render() {
     for(const n of main.children)if(!keep.has(n))n.remove();
   }else{
     const mode=state.outcome?"result":busy||state.active?"running":"ready";
-    const key=[mode,lang,proc,state.outcome,state.report,state.reportError,state.error,stopping,state.active].join("|");
+    const key=[mode,lang,proc,state.outcome,state.report,state.reportError,state.error,stopping,state.active,state.mode,state.phaseKey].join("|");
     if(screenMode!==mode||screenKey!==key){
       screenMode=mode;screenKey=key;main.replaceChildren();
       const stage=el("section",mode==="result"?"center-stage result-stage":"center-stage");
       if(mode==="result"){
+        if(preview)stage.append(el("div","eyebrow",t("previewDone")));
         stage.append(el("h1",`verdict ${state.outcome}`,state.outcome.toUpperCase()));
         const series=el("div","serials");
         for(const [slot,unit] of state.units)if(unit.serial_number){
@@ -563,7 +571,7 @@ function render() {
           });line.append(copy);
         }
         if(report.childNodes.length)stage.append(report);
-        stage.append(addAction(t("next"),start,state.active));
+        stage.append(preview?addAction(t("backEditor"),()=>location.assign("/editor/"),state.active):addAction(t("next"),start,state.active));
       } else if(mode==="running"){
         stage.append(el("div","eyebrow",t("newRun")),el("h1","",stopping?t("stopping"):t("running")));
       } else {
