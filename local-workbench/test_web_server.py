@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from web_server import LocalServer, Project
+from nested_test_fixture import shared_sequence
 
 EXAMPLE = Path(__file__).parent / 'example'
 RUNNER = os.environ.get("TP_LOCAL_RUNNER")
@@ -71,6 +72,7 @@ class WebTests(unittest.TestCase):
         self.start(operator_only=True)
         self.assertEqual(self.request('/editor/')[0],404)
         self.assertEqual(self.request('/api/procedure')[0],404)
+        self.assertEqual(self.request('/api/sequence-phase',{})[0],404)
         self.assertEqual(self.request('/api/run',{},{"Origin":"https://example.com"})[0],403)
         self.assertEqual(self.request('/api/run',headers={"Host":"example.com"})[0],403)
         self.assertFalse(self.request('/api/run')[1]['active'])
@@ -96,6 +98,40 @@ class WebTests(unittest.TestCase):
     def test_operator_only_cannot_be_embedded(self):
         self.start(operator_only=True)
         self.assert_frame_policy("/operator/?studio=1","DENY","'none'")
+
+    def test_shared_nested_sequence_updates_only_owning_yaml(self):
+        self.procedure, outer, leaf = shared_sequence(self.root)
+        self.start()
+        before = [(f, f.read_bytes()) for f in (self.procedure, outer)]
+        graph = self.request("/api/procedure")[1]["sequences"]
+        self.assertEqual(graph["root"]["main"]["0"]["source"], graph["root"]["main"]["1"]["source"])
+        edit = {"revision": graph["revision"], "source": "nested/inner/steps.yaml",
+                "stage": "main", "index": 0, "name": "Meter updated", "description": "Read the mock supply"}
+        code, result = self.request("/api/sequence-phase",edit)
+        self.assertEqual(code,200,result)
+        saved = leaf.read_text(encoding="utf-8")
+        self.assertIn("# Keep this comment",saved)
+        self.assertIn("name: Meter updated",saved)
+        self.assertIn("key: read",saved)
+        self.assertTrue(all(f.read_bytes()==data for f,data in before))
+        self.assertEqual(self.request("/api/sequence-phase",edit)[0],409)
+        edit["revision"] = result["sequences"]["revision"]
+        leaf.write_text(saved+"\n# external change\n",encoding="utf-8")
+        self.assertEqual(self.request("/api/sequence-phase",edit)[0],409)
+        edit["revision"] = self.request("/api/procedure")[1]["sequences"]["revision"]
+        self.assertEqual(self.request("/api/sequence-phase",{**edit,"source":"../outside.yaml"})[0],400)
+
+    def test_invalid_nested_edit_does_not_touch_original(self):
+        self.procedure, outer, leaf = shared_sequence(self.root,with_dependency=True)
+        self.start()
+        before = [(f, f.read_bytes()) for f in (self.procedure,outer,leaf)]
+        graph = self.request("/api/procedure")[1]["sequences"]
+        edit = {"revision":graph["revision"],"source":"nested/inner/steps.yaml",
+                "stage":"main","index":0,"name":"New implicit key","description":""}
+        code, result = self.request("/api/sequence-phase",edit)
+        self.assertEqual(code,400,result)
+        self.assertIn("meter_read",result["error"])
+        self.assertTrue(all(f.read_bytes()==data for f,data in before))
 
     def test_real_operator_run(self):
         self.start(operator_only=True)

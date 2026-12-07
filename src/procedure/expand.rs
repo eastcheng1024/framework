@@ -50,6 +50,12 @@ pub trait SequenceLocator {
     /// the file holding the call. The error is shown to the author.
     fn locate(&self, reference: &str, base_dir: &Path) -> Result<PathBuf, String>;
 
+    /// Read a resolved sequence at its original location. Editors can
+    /// substitute a draft without changing relative paths or touching disk.
+    fn read(&self, path: &Path) -> std::io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+
     /// False when a `<package>:<path>` reference cannot be resolved here
     /// at all (no interpreter): its refusal is "not checked", not a broken
     /// procedure.
@@ -835,7 +841,7 @@ impl<'a> Ctx<'a> {
             return Vec::new();
         }
 
-        let text = match std::fs::read_to_string(&file) {
+        let text = match self.locator.read(&file) {
             Ok(t) => t,
             Err(e) => {
                 self.error(

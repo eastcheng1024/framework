@@ -45,6 +45,8 @@ const ZH = {
 };
 Object.assign(EN,{previewPhase:"Run this phase",previewTitle:"Main phase debug run",previewWarning:"Debug only, not a production test. The selected Main phase, its dependency closure, and the listed setup and teardown stages may operate the configured devices. Unrelated Main phases will not run. Review the scope before starting.",previewStart:"Start debug run",previewEmpty:"None",previewDisabled:"Disabled (skipped)",previewTarget:"Selected",previewDirty:"Save and validate edits before running this phase.",plugDebugger:"Plug debugger",plugKeyRequired:"Set an explicit plug key before opening the debugger."});
 Object.assign(ZH,{previewPhase:"单独运行此步骤",previewTitle:"主测试步骤调试",previewWarning:"此运行仅用于调试，不是产线测试。仅运行选中的主测试步骤、它所依赖的步骤，以及下列准备和收尾步骤。这些步骤可能操作已配置的设备；无关的主测试步骤不会运行。请确认范围后再开始。",previewStart:"开始调试",previewEmpty:"无",previewDisabled:"已禁用（跳过）",previewTarget:"已选中",previewDirty:"请先保存并校验修改，再运行此步骤。",plugDebugger:"插件调试器",plugKeyRequired:"请先为插件设置一个明确的键。"});
+Object.assign(EN,{nestedSource:'Source YAML',nestedShared:'This edit affects every call that uses this file.',nestedEdit:'Edit nested phase',nestedSaveFirst:'Save or discard the procedure draft before editing a sequence file.',nestedUnavailable:'This sequence source is not available for local editing',nestedEmpty:'No phases'});
+Object.assign(ZH,{nestedSource:'源 YAML',nestedShared:'此修改会影响引用该文件的所有调用。',nestedEdit:'编辑嵌套步骤',nestedSaveFirst:'请先保存或放弃主流程草稿，再编辑子序列。',nestedUnavailable:'此子序列源文件不支持本地编辑',nestedEmpty:'没有步骤'});
 const STAGES=['setup','main','teardown'];
 const S={language:localStorage.getItem('local-studio-language')||'en',theme:localStorage.getItem('local-studio-theme')||'light',view:null,current:null,selected:null,undo:[],redo:[],dirty:false,valid:null,error:'',closed:new Set(),openRows:new Set(),busy:false,drag:null};
 const tr=k=>(S.language==='zh-CN'?ZH:EN)[k]||EN[k]||k;
@@ -150,19 +152,86 @@ function navRow(kind,index,v){
   }
   const count=isPlug?Object.keys(v?.with||v?.config||{}).length:isUnit?ident.filter(k=>valueAt(['unit',k])||stateDoc()[k]).length:(v?.measurements||[]).length;
   const glyph=isUnit?'identity':isPlug?'plug':v?.uses?'branch':'arrow';
-  const name=isUnit?tr('identify'):v?.name||v?.key||v?.uses||tr('phase');
+  const linked=S.current?.sequences?.root?.[kind]?.[index];
+  const sourceName=linked?.uses===v?.uses && linked?.source?S.current.sequences.sources[linked.source]?.name:'';
+  const name=isUnit?tr('identify'):v?.name||sourceName||v?.key||v?.uses||tr('phase');
   const meta=isPlug?(count?count+' '+tr('cfg').toLowerCase():''):isUnit?(count?'⚡ '+count:''):(v?.python?'⌘ ':'')+(count?'♢'+count:'');
   const btn=actions(null,null,()=>choose(kind,index),'main-row',{'aria-label':name,'aria-current':active?'true':undefined});
   btn.append(icon(glyph),make('span',{class:v?.enabled===false?'muted':''},name),make('span',{class:'mono small'},meta));
   node.append(btn);
   return node;
 }
+const sequenceOpen=new Set();
+function sequenceBranch(item,path,seen=[]){
+  const source=item?.source;
+  const doc=source&&S.current?.sequences?.sources?.[source];
+  if(!doc||seen.includes(source)||seen.length>=8)
+    return make('p',{class:'nested-note muted'},tr('nestedUnavailable'));
+  const block=make('details',{class:'nested-call',open:sequenceOpen.has(path)});
+  const label=item.name||doc.name;
+  block.append(make('summary',{'aria-label':label},icon('branch'),label,item.key?make('small',{class:'mono muted'},item.key):null));
+  function populate(){
+    if(block.children.length>1)return;
+    for(const stage of STAGES){
+    const rows=Object.entries(doc.stages?.[stage]||{});
+    const section=make('section',{class:'nested-stage'},make('div',{class:'stage-head'},tr(stage)));
+    for(const [index,child] of rows){
+      const key=path+'/'+stage+'/'+index;
+      if(child.uses){
+        section.append(sequenceBranch(child,key,[...seen,source]));
+      }else{
+        const title=child.name||child.key||tr('phase');
+        const button=actions('arrow',title,()=>editSequencePhase(source,stage,Number(index),child),'ghost nested-phase',{'aria-label':title});
+        if(child.key)button.append(make('small',{class:'mono muted'},child.key));
+        section.append(button);
+      }
+    }
+    if(!rows.length)section.append(make('div',{class:'nested-note muted'},tr('nestedEmpty')));
+      block.append(section);
+    }
+  }
+  if(block.open)populate();
+  block.addEventListener('toggle',()=>{
+    if(!block.isConnected)return;
+    if(block.open){sequenceOpen.add(path);populate();}else sequenceOpen.delete(path);
+  });
+  return block;
+}
+function editSequencePhase(source,stage,index,phase){
+  document.activeElement?.blur();
+  if(S.dirty||S.busy){toast(tr('nestedSaveFirst'),true);return;}
+  const revision=S.current.sequences.revision;
+  const name=make('input',{type:'text',required:true,maxLength:300,value:phase.name||'','aria-label':tr('name')});
+  const description=make('textarea',{rows:3,maxLength:8000,'aria-label':tr('description')},phase.description||'');
+  const error=make('p',{class:'error',role:'alert'});
+  const commit=actions('disk',tr('save'),async()=>{
+    if(!name.value.trim()){name.reportValidity();return;}
+    if(S.dirty||S.busy)return;
+    S.busy=true;commit.disabled=true;error.textContent='';renderToolbar();
+    try{
+      const data=await api('/api/sequence-phase',{source,stage,index,revision,name:name.value,description:description.value});
+      el('modal').close();setState(data);toast(tr('saved'));
+    }catch(e){error.textContent=e.message;}
+    finally{S.busy=false;commit.disabled=false;renderToolbar();}
+  },'solid');
+  openDialog(tr('nestedEdit'),tr('nestedSource')+': '+source,[
+    make('p',{class:'small muted'},tr('nestedShared')),
+    ...(phase.key?[make('code',{class:'small muted'},phase.key)]:[]),
+    row('name',name),row('description',description),error
+  ],[actions(null,tr('cancel'),()=>el('modal').close()),commit]);
+  name.focus();
+}
 function navGroup(key){
   const label=tr(key).toLocaleUpperCase();
   const header=make('div',{class:'stage-head'},make('span',{},icon(key==='plugs'?'plug':'phase'),label),actions('plus','',()=>createDialog(key),'ghost icon-only',{title:tr('add')+' '+tr(key),'aria-label':tr('add')+' '+tr(key)}));
   const box=make('section',{class:'stage','data-stage':key},header);
   if(key==='setup')box.append(navRow('unit',null,stateDoc().unit));
-  stageItems(key).forEach((row,index)=>box.append(navRow(key,index,row)));
+  stageItems(key).forEach((row,index)=>{
+    box.append(navRow(key,index,row));
+    const entry=S.current?.sequences?.root?.[key]?.[index];
+    if(row?.uses && entry?.uses===row.uses && entry?.source)
+      box.append(sequenceBranch({...entry,name:row.name,key:row.key},key+'/'+index+'/'+entry.source));
+  });
   return box;
 }
 function renderNav(){

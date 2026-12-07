@@ -9,6 +9,7 @@ import threading
 import unittest
 
 from web_server import LocalServer, Project
+from nested_test_fixture import shared_sequence
 
 
 @unittest.skipUnless(os.environ.get("TP_LOCAL_RUNNER") and os.environ.get("TP_BROWSER"),
@@ -96,6 +97,59 @@ class BrowserTest(unittest.TestCase):
                     os.environ.pop("TOFUPILOT_HOME",None)
                 else:
                     os.environ["TOFUPILOT_HOME"]=old
+
+    def test_edit_shared_sequence_in_chinese_and_run_both_calls(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root=Path(temp)
+            procedure, outer, leaf=shared_sequence(root)
+            project=Project(procedure,Path(os.environ["TP_LOCAL_RUNNER"]).resolve(),
+                            Path(sys.executable),root/"reports",False)
+            previous_home=os.environ.get("TOFUPILOT_HOME")
+            os.environ["TOFUPILOT_HOME"]=str(root)
+            server=LocalServer(project)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                browser=pw.chromium.launch(executable_path=os.environ["TP_BROWSER"])
+                page=browser.new_page(viewport={"width":1450,"height":900})
+                errors=[]
+                page.on("pageerror",lambda e: errors.append(str(e)))
+                page.goto(server.origin+"/editor/")
+                page.locator("#language").select_option("zh-CN")
+                for key in ("alpha","beta"):
+                    outer_call=page.locator(".nested-call").filter(has=page.locator("summary small",has_text=key)).first
+                    outer_call.locator(":scope > summary").click()
+                    outer_call.locator("summary[aria-label='Shared inner']").click()
+                page.get_by_role("button",name="Meter read",exact=True).first.click()
+                dialog=page.get_by_role("dialog")
+                dialog.get_by_text("源 YAML: nested/inner/steps.yaml",exact=True).wait_for()
+                dialog.get_by_role("textbox",name="名称",exact=True).fill("复测电压")
+                dialog.get_by_role("button",name="保存",exact=True).click()
+                dialog.wait_for(state="hidden")
+                self.assertEqual(page.get_by_role("button",name="复测电压",exact=True).count(),2)
+                self.assertIn("name: 复测电压",leaf.read_text(encoding="utf-8"))
+                self.assertNotIn("复测电压",procedure.read_text(encoding="utf-8")+outer.read_text(encoding="utf-8"))
+                page.locator("#run").click()
+                page.get_by_role("dialog").get_by_role("button",name="打开执行界面").click()
+                page.frame_locator("#studio-operator").get_by_text("PASS",exact=True).first.wait_for(timeout=15000)
+                with project.lock:
+                    events=[event for _,event in project.events]
+                keys={event.get("phase_key") for event in events}
+                self.assertTrue({"alpha/inside/read","beta/inside/read"}.issubset(keys),events)
+                self.assertFalse(errors)
+                browser.close()
+            finally:
+                if project.child:
+                    try:
+                        project.respond({"type":"stop"})
+                    except ValueError:
+                        pass
+                server.shutdown()
+                server.server_close()
+                if previous_home is None:
+                    os.environ.pop("TOFUPILOT_HOME",None)
+                else:
+                    os.environ["TOFUPILOT_HOME"]=previous_home
 
 
 if __name__=="__main__":

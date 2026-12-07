@@ -125,6 +125,131 @@ class Project:
         self.run_scope = None
         self.cached_procedure = (None, self.path.stem)
 
+    @staticmethod
+    def _stage_entries(document):
+        for stage in ("setup", "main", "teardown"):
+            rows = document.get(stage)
+            if isinstance(rows, list):
+                for index, item in enumerate(rows):
+                    if isinstance(item, dict):
+                        yield stage, index, item
+
+    def _sequence_graph(self, raw):
+        root = self.path.parent.resolve()
+        source = self.path.resolve()
+        records = {}
+        total = len(raw)
+        digest = hashlib.sha256(raw)
+        pending = deque()
+        def walk(owner, document, depth):
+            nonlocal total
+            rows = {stage: {} for stage in ("setup", "main", "teardown")}
+            for stage, index, item in self._stage_entries(document):
+                entry = {k: item[k] for k in ("name", "key", "description", "uses")
+                         if isinstance(item.get(k), str)}
+                rows[stage][index] = entry
+                ref = entry.get("uses", "").strip()
+                if not ref or depth >= 8 or ":" in ref or ref.startswith(("~", "/", "\\")):
+                    continue
+                # Resolve lexical path the same way as the filesystem locator,
+                # then check real ancestry. Never follow a path outside the workspace.
+                candidates = Path(ref)
+                if candidates.suffix.lower() not in (".yaml", ".yml"):
+                    continue
+                candidate = Path(os.path.abspath(owner.parent / candidates))
+                try:
+                    target = candidate.resolve()
+                except (RuntimeError, OSError):
+                    continue
+                if target != candidate or not target.is_relative_to(root) or target == source or not target.is_file():
+                    continue
+                key = target.relative_to(root).as_posix()
+                if key not in records:
+                    if len(records) >= 80 or total + target.stat().st_size > MAX_PAYLOAD:
+                        continue
+                    data = target.read_bytes()
+                    total += len(data)
+                    digest.update(b"\0" + key.encode() + b"\0" + hashlib.sha256(data).digest())
+                    try:
+                        loaded = yaml_reader().load(data.decode("utf-8-sig"))
+                    except (UnicodeError, ValueError):
+                        continue
+                    except Exception as exc:
+                        if type(exc).__module__.startswith("ruamel.yaml"):
+                            continue
+                        raise
+                    if not isinstance(loaded, dict):
+                        continue
+                    record = {"name": loaded.get("name") if isinstance(loaded.get("name"), str) else key}
+                    records[key] = record
+                    pending.append((record,target,loaded,depth+1))
+                entry["source"] = key
+            return rows
+        root_rows = walk(source, yaml_reader().load(raw.decode("utf-8-sig")), 0)
+        while pending:
+            record, target, loaded, depth = pending.popleft()
+            record["stages"] = walk(target, loaded, depth)
+        return {"root": root_rows, "sources": records, "revision": digest.hexdigest()}
+
+    def edit_sequence_phase(self, payload):
+        with self.lock:
+            if self.child is not None or (self.debugger and self.debugger.busy):
+                raise Conflict("Stop the test or disconnect the plug debugger before editing.")
+            root_data = self.path.read_bytes()
+            graph = self._sequence_graph(root_data)
+            if payload.get("revision") != graph["revision"]:
+                raise Conflict("The procedure or a sequence changed. Reload before editing.")
+            source, stage, index = (payload.get(k) for k in ("source", "stage", "index"))
+            if (not isinstance(source, str) or not isinstance(stage, str)
+                    or type(index) is not int or not isinstance(payload.get("name"), str)
+                    or not payload["name"].strip() or len(payload["name"]) > 300
+                    or not isinstance(payload.get("description"), str) or len(payload["description"]) > 8000):
+                raise ValueError("Expected a valid source, stage, phase, name and description")
+            item = graph["sources"].get(source, {}).get("stages", {}).get(stage, {}).get(index)
+            if item is None or "uses" in item:
+                raise ValueError("Only a phase in a referenced local YAML file can be edited")
+            path = self.path.parent.resolve() / source
+            old = path.read_bytes()
+            reader = yaml_reader()
+            doc = reader.load(old.decode("utf-8-sig"))
+            dest = doc[stage][index]
+            dest["name"] = payload["name"].strip()
+            if payload["description"]:
+                dest["description"] = payload["description"]
+            elif "description" in dest:
+                del dest["description"]
+            buf = io.StringIO()
+            reader.dump(doc, buf)
+            draft = buf.getvalue()
+            result = subprocess.run([str(self.runner), "validate-sequence", str(self.path), str(path)],
+                                    input=draft, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", timeout=25, cwd=self.path.parent)
+            if result.returncode:
+                messages = []
+                for line in result.stdout.splitlines():
+                    try:
+                        msg = json.loads(line)
+                    except ValueError:
+                        continue
+                    if msg.get("type") == "local_error":
+                        messages.append(str(msg["error"]))
+                raise ValueError("\n".join(messages) or result.stderr.strip() or "Sequence validation failed")
+            fd, name = tempfile.mkstemp(prefix=".local-sequence-", suffix=".tmp", dir=path.parent)
+            scratch = Path(name)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    file.write(draft.encode("utf-8"))
+                    file.flush()
+                    os.fsync(file.fileno())
+                if (path.is_symlink() or path.read_bytes() != old
+                        or self._sequence_graph(self.path.read_bytes())["revision"] != graph["revision"]):
+                    raise Conflict("A YAML file changed while validating. Reload before editing.")
+                os.chmod(scratch, stat.S_IMODE(path.stat().st_mode))
+                os.replace(scratch, path)
+            finally:
+                scratch.unlink(missing_ok=True)
+            return self.current()
+
     def current(self):
         with self.lock:
             raw = self.path.read_bytes()
@@ -154,7 +279,7 @@ class Project:
                 if len(files) >= PY_SCAN_LIMIT:
                     break
             return dict(yaml=text, document=doc, revision=hashlib.sha256(raw).hexdigest(),
-                        filename=self.path.name, files=files, symbols=symbols)
+                        filename=self.path.name, files=files, symbols=symbols, sequences=self._sequence_graph(raw))
 
     def save(self, payload, save=True):
         with self.lock:
@@ -427,7 +552,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(415,{"error":"Expected JSON"})
         paths={"/api/run":p.start,"/api/input":p.respond}
         if not p.operator_only:
-            paths.update({"/api/procedure":p.save,"/api/yaml":p.save,"/api/validate":lambda x:p.save(x,False),"/api/phase-preview":p.phase_preview})
+            paths.update({"/api/procedure":p.save,"/api/yaml":p.save,"/api/validate":lambda x:p.save(x,False),"/api/phase-preview":p.phase_preview,
+                          "/api/sequence-phase":p.edit_sequence_phase})
         if p.debugger:
             paths.update({"/api/debug/connect":p.debugger.start,"/api/debug/call":p.debugger.call,
                           "/api/debug/disconnect":p.debugger.disconnect})

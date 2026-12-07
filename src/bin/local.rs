@@ -5,6 +5,7 @@ use execution_engine::{
     job::Outcome,
     orchestrator::{partial_main_phase_set, Orchestrator},
     procedure::{
+        expand::{FsSequenceLocator, SequenceLocator},
         loader::{load_procedure_definition, load_procedure_definition_with},
         schema::PhaseDefinition,
         ProcedureDefinition, PythonPackageLocator, UnitConfig,
@@ -342,6 +343,54 @@ fn read_blocking_input(
     let _ = stop.send(true);
 }
 
+struct SequenceDraft {
+    path: PathBuf,
+    text: String,
+    read: std::cell::Cell<bool>,
+}
+
+impl SequenceLocator for SequenceDraft {
+    fn locate(&self, reference: &str, base_dir: &Path) -> Result<PathBuf, String> {
+        FsSequenceLocator.locate(reference, base_dir)
+    }
+
+    fn resolves_packages(&self) -> bool {
+        false
+    }
+
+    fn read(&self, path: &Path) -> io::Result<String> {
+        if path.canonicalize()? == self.path {
+            self.read.set(true);
+            Ok(self.text.clone())
+        } else {
+            FsSequenceLocator.read(path)
+        }
+    }
+}
+
+fn validate_sequence_draft(procedure: &Path, source: &Path) -> Result<(), String> {
+    use io::Read;
+    let path = source.canonicalize().map_err(|e| e.to_string())?;
+    let mut text = String::new();
+    io::stdin()
+        .take(2 * 1024 * 1024 + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| e.to_string())?;
+    if text.len() > 2 * 1024 * 1024 {
+        return Err("Sequence draft exceeds 2 MiB".into());
+    }
+    let draft = SequenceDraft {
+        path,
+        text,
+        read: std::cell::Cell::new(false),
+    };
+    load_procedure_definition_with(procedure, &draft)?;
+    if !draft.read.get() {
+        return Err("The procedure no longer references this sequence".into());
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -349,6 +398,8 @@ async fn main() {
     let result = match args.as_slice() {
         [command, path] if command == "validate" =>
             load_procedure_definition(Path::new(path)).map(|_| Some(Outcome::Pass)),
+        [command, procedure, source] if command == "validate-sequence" =>
+            validate_sequence_draft(Path::new(procedure), Path::new(source)).map(|_| Some(Outcome::Pass)),
         [command, path, python, target_mode, target] if command == "preview-plan"
             && (target_mode == "--phase-key" || target_mode == "--phase-name") => {
             let target = target.to_str().ok_or("Phase selector must be UTF-8");
@@ -373,7 +424,7 @@ async fn main() {
                 (_, Err(e)) => Err(e),
             }
         }
-        _ => Err("Usage: tofupilot-local validate PROCEDURE | preview-plan PROCEDURE PYTHON (--phase-key|--phase-name) TARGET | run PROCEDURE PYTHON REPORT_DIR --interactive [--phase-key KEY]".into()),
+        _ => Err("Usage: tofupilot-local validate PROCEDURE | validate-sequence PROCEDURE SOURCE (YAML on stdin) | preview-plan PROCEDURE PYTHON (--phase-key|--phase-name) TARGET | run PROCEDURE PYTHON REPORT_DIR --interactive [--phase-key KEY]".into()),
     };
     if let Err(error) = &result {
         output.event(json!({"type":"local_error","error":error}));

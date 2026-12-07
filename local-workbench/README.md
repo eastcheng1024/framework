@@ -47,6 +47,15 @@ scan form; **Run** returns to the existing session. The console uses the
 editor's language and theme. The standalone operator URL does not depend on
 Studio and is still the deployment entry point.
 
+For a project-local `uses:` call, expand its sequence under the caller and
+select a nested phase to edit its **Name** or **Description**. The dialog
+shows the source path and warns that every caller shares the edit. The whole
+procedure is validated against the draft before only the owning YAML is
+replaced. This requires rebuilding `tofupilot-local` after updating the
+source. Python-package sequences and linked/out-of-project source files are
+not editable here. Nested phase trial runs and other nested Inspector fields
+are not yet implemented.
+
 For operator-only Web distribution, keep `web_server.py`, its imported local
 Python modules (including `plug_debug.py`), the `web/operator` assets and the
 local runner. Leave out `web/editor`, `web/debugger`, the plug debugger

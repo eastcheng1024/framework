@@ -75,8 +75,8 @@ does not yet support selecting a subset of slots. See [debugger design](debugger
   inspector showed the source YAML and resolved Python under the sequence's
   directory. Renaming a nested phase through its inspector changed only
   the included sequence file; the procedure bytes did not change. The
-  cross-file editor and nested single-phase preview are still not implemented
-  in this branch.
+  later shared-source case below covers the first local cross-file edit.
+  Nested single-phase preview is still not implemented.
 - Local Studio now contains a Run console fed by the same local runner as
   the independent operator surface. Browser regression covers a full and a
   scoped run using a simulated bench, switching to the inspector and back
@@ -86,6 +86,25 @@ does not yet support selecting a subset of slots. See [debugger design](debugger
   two-level mock project passed locally, ran the nested Python steps and
   made no external requests. Operator-only mode cannot embed the page
   and still exposes neither editing nor debug routes.
-- Remaining gaps include full cross-file authoring, richer plots and
+- Remaining gaps include full nested Inspector authoring, richer plots and
   multi-slot UI behavior, plus native Windows and ARM64 Raspberry Pi
   acceptance. This is not a pixel-for-pixel or full workflow match.
+
+
+## Shared-source nested authoring
+
+A second official Chromium exercise used two explicit calls of the same
+outer sequence, each pointing to the same inner YAML. Editing the inner
+phase's name from the first call updated both tree labels, preserved the
+explicit phase key, and left the procedure and outer YAML byte-identical.
+The Inspector reported the inner YAML and owner-relative Python file.
+
+Locally this workflow is now implemented for nested phase name and
+description on project-local files. The browser regression performed the
+Chinese editor flow, verified that both labels reflected the same save,
+then ran the procedure to PASS with distinct `alpha/inside/read` and
+`beta/inside/read` phase identities. Server tests checked stale revisions,
+externally modified child YAML, rejected unowned paths, and preservation
+of all files when an implicit re-key would break a dependency. This does
+not imply parity for adding/reordering nested phases, their measurements or
+timing settings, or for single-phase execution of a nested call.
