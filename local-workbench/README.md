@@ -17,7 +17,8 @@ The executable is `target/release/tofupilot-local.exe` on Windows and
 `target/release/tofupilot-local` on Linux. Build separately for each OS/CPU
 architecture. The runtime does not provision Python: use a preinstalled
 Python interpreter or a prepared virtual environment for the procedure.
-The GUIs require Python with Tk; no web server is needed.
+Only the legacy Tk applications require Python with Tk. The browser interfaces
+use the local server described below.
 
 ## Local browser interfaces (development)
 
@@ -25,9 +26,12 @@ This version adds an independent web workbench for development and a separate
 local operator surface. See the [reference comparison](parity-2.17.14.md)
 for observed vendor behavior and remaining parity work.
 
-Windows developer setup (run from the repo root, PowerShell):
+Windows developer setup (run from the repo root, PowerShell). Build both
+executables: the Plug debugger needs `tofupilot-plug-debug.exe` next to the
+local runner.
 
 ```powershell
+cargo build --locked --release --features local-only --bin tofupilot-local --bin tofupilot-plug-debug
 py -m pip install -r local-workbench/requirements-editor.txt
 py local-workbench/web_server.py --runner target/release/tofupilot-local.exe local-workbench/example/procedure.yaml
 ```
@@ -43,10 +47,12 @@ scan form; **Run** returns to the existing session. The console uses the
 editor's language and theme. The standalone operator URL does not depend on
 Studio and is still the deployment entry point.
 
-
-For operator-only distribution, do not ship the editor directory or authoring
-dependencies. Launch with `--operator-only` and open the printed operator URL.
-Only the operator endpoints and assets are exposed in that mode:
+For operator-only Web distribution, keep `web_server.py`, its imported local
+Python modules (including `plug_debug.py`), the `web/operator` assets and the
+local runner. Leave out `web/editor`, `web/debugger`, the plug debugger
+executable and authoring-only dependencies. Launch with `--operator-only`
+and open the printed operator URL. Only operator endpoints and assets are
+exposed in that mode:
 
 ```sh
 python3 local-workbench/web_server.py --operator-only \
