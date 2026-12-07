@@ -302,6 +302,7 @@ def _debug_this_thread():
 # ============================================================================
 
 
+# BEGIN OPTIONAL DASHBOARD CLIENT
 class DashboardUnavailable(RuntimeError):
     """Raised when a phase or plug asks for `dashboard` and this run has no
     identity to act as. The message names the fix."""
@@ -368,6 +369,7 @@ def dashboard_client():
             timeout_ms=15000,
         )
         return _dashboard_client
+# END OPTIONAL DASHBOARD CLIENT
 
 
 # ============================================================================
@@ -3391,6 +3393,7 @@ def execute_job_streaming(
                 elif param_name == "attach":
                     kwargs[param_name] = attachments
                 elif param_name == "dashboard":
+                    # OPTIONAL DASHBOARD INJECTION
                     kwargs[param_name] = dashboard_client()
                 elif (
                     param_name == "inputs"

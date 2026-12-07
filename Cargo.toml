@@ -54,4 +54,10 @@ serde-saphyr = { version = "1.3", default-features = false, features = ["deseria
 
 [features]
 default = []
+local-only = []
 json-schema = ["dep:schemars", "station-protocol/json-schema"]
+
+[[bin]]
+name = "tofupilot-local"
+path = "src/bin/local.rs"
+required-features = ["local-only"]

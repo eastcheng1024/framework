@@ -1,0 +1,29 @@
+# Standalone example: no devices or cloud services.
+name: Local workbench example
+execution:
+  workers: 1
+unit:
+  serial_number:
+    description: Unit serial
+    pattern: "^DEMO-[0-9]+$"
+  part_number:
+    default_value: DEMO-BOARD
+    locked: true
+plugs:
+  - name: Simulated supply
+    key: supply
+    python: plugs.supply:Supply
+main:
+  - name: Check voltage
+    key: voltage
+    python: phases.check_voltage
+    measurements:
+      - name: Voltage
+        key: supply
+        unit: V
+        validators:
+          - {operator: ">=", expected_value: 4.9}
+          - {operator: "<=", expected_value: 5.1}
+teardown:
+  - name: Teardown
+    python: phases.cleanup

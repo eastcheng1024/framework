@@ -492,7 +492,7 @@ impl Worker {
     }
 
     /// Bundled worker script, embedded at compile time.
-    const WORKER_SCRIPT: &'static str = include_str!("../../python/tp_worker.py");
+    const WORKER_SCRIPT: &'static str = include_str!(concat!(env!("OUT_DIR"), "/tp_worker.py"));
 
     pub(crate) fn find_worker_script_cli() -> Result<PathBuf, String> {
         // First check next to the executable (Studio/packaged layout).

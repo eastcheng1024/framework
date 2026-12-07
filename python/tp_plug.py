@@ -197,6 +197,7 @@ def _error_reply(e: BaseException, error: Optional[str] = None) -> Dict[str, Any
     }
 
 
+# BEGIN OPTIONAL DASHBOARD CLIENT
 class DashboardUnavailable(RuntimeError):
     """Raised when a phase or plug asks for `dashboard` and this run has no
     identity to act as. The message names the fix."""
@@ -263,6 +264,7 @@ def dashboard_client():
             timeout_ms=15000,
         )
         return _dashboard_client
+# END OPTIONAL DASHBOARD CLIENT
 
 
 # Reentrant for the same reason as the capture stream's lock: a GC
@@ -713,6 +715,7 @@ class PlugHandler:
             except (TypeError, ValueError):
                 params = {}
             if "dashboard" in params:
+                # OPTIONAL DASHBOARD INJECTION
                 config["dashboard"] = dashboard_client()
         try:
             self.plug_instance = plug_class(**config)

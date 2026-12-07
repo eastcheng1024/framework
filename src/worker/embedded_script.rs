@@ -36,9 +36,14 @@ fn runtime_dir() -> PathBuf {
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
         .or_else(dirs::home_dir);
+    let profile = if cfg!(feature = "local-only") {
+        ".tofupilot-local"
+    } else {
+        ".tofupilot"
+    };
     let base = home
-        .map(|h| h.join(".tofupilot"))
-        .unwrap_or_else(|| std::env::temp_dir().join("tofupilot-fallback"));
+        .map(|h| h.join(profile))
+        .unwrap_or_else(|| std::env::temp_dir().join(profile));
     base.join(RUNTIME_SUBDIR)
 }
 
@@ -56,6 +61,11 @@ fn hex_digest(bytes: &[u8]) -> String {
 
 /// Resolve `<exe_dir>/python/<name>` if it exists.
 pub fn next_to_exe(name: &str) -> Option<PathBuf> {
+    // The local distribution must never fall back to a vendor runtime
+    // script, even if an official package was unzipped next to it.
+    if cfg!(feature = "local-only") {
+        return None;
+    }
     let exe_path = std::env::current_exe().ok()?;
     let exe_dir = exe_path.parent()?;
     let script_path = exe_dir.join("python").join(name);

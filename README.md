@@ -88,3 +88,8 @@ The framework is available under the [MIT license](LICENSE) for personal and com
 Help improve the framework with feedback, bug reports, feature requests, and contributions. Star this repository and share it with other hardware test engineers.
 
 For shared production data, deployment management, and analytics, [explore tofupilot plans](https://www.tofupilot.com/pricing).
+
+## Local workbench (development branch)
+
+See [local workbench setup](local-workbench/README.md) for the independent
+local-only runner, Windows bilingual sequence editor, and operator UI.

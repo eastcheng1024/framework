@@ -270,7 +270,7 @@ impl PlugServiceManager {
         .await
     }
 
-    const PLUG_SCRIPT: &'static str = include_str!("../../python/tp_plug.py");
+    const PLUG_SCRIPT: &'static str = include_str!(concat!(env!("OUT_DIR"), "/tp_plug.py"));
 
     pub(crate) fn find_plug_script_cli() -> Result<PathBuf, String> {
         if let Some(p) = crate::worker::embedded_script::next_to_exe("tp_plug.py") {
