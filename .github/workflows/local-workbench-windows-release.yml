@@ -17,8 +17,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     env:
-      VERSION: local-workbench-v0.1.0
-      ASSET: TofuPilot-Local-Workbench-v0.1.0-win-x64.zip
+      VERSION: local-workbench-v0.1.1
+      ASSET: TofuPilot-Local-Workbench-v0.1.1-win-x64.zip
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -44,7 +44,7 @@ jobs:
         run: |
           gh release view "$env:VERSION" --repo "$env:GITHUB_REPOSITORY" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "Release already exists; do not overwrite it." }
-          gh release create "$env:VERSION" "dist/$env:ASSET" "dist/$env:ASSET.sha256" --target "$env:GITHUB_SHA" --repo "$env:GITHUB_REPOSITORY" --prerelease --title "TofuPilot 本地工作台 v0.1.0 · Windows x64" --notes "Windows x64 开发预览版。解压双击 Start-Workbench.cmd。内置 Python、两个本地执行器和模拟项目，无需另装编译器。不包含云端上传，也不是树莓派产线包。"
+          gh release create "$env:VERSION" "dist/$env:ASSET" "dist/$env:ASSET.sha256" --target "$env:GITHUB_SHA" --repo "$env:GITHUB_REPOSITORY" --prerelease --title "TofuPilot 本地工作台 v0.1.1 · Windows x64" --notes "Windows x64 开发预览版。解压双击 Start-Workbench.cmd。内置 Python、两个本地执行器和模拟项目，无需另装编译器。插件调试现在在序列工作台右栏，不跳转；保留左侧总览，离开调试先断开。不包含云端上传，也不是树莓派产线包。"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release view "$env:VERSION" --repo "$env:GITHUB_REPOSITORY" --json url,assets,isPrerelease
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
