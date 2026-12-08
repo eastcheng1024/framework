@@ -6,7 +6,6 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
-import mimetypes
 import os
 from pathlib import Path
 import stat
@@ -18,6 +17,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from plug_debug import DebugSession, DebugConflict
 
 WEB = Path(__file__).resolve().parent / "web"
+# Windows registry associations may label .js as text/plain. Browsers
+# correctly refuse that for scripts under nosniff. Use known MIME types.
+WEB_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".svg": "image/svg+xml",
+}
 MAX_PAYLOAD = 2 * 1024 * 1024
 MAX_EVENTS = 3500
 PY_SCAN_LIMIT = 750
@@ -532,14 +539,14 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) not in (1,2) or parts[0] not in ("editor","operator","debugger") or (p.operator_only and parts[0]!="operator"):
                 return self.reply(404,{"error":"Not available"})
             file=parts[1] if len(parts)==2 else "index.html"
-            if file in (".","..") or "\\" in file or Path(file).suffix not in (".html",".js",".css",".svg"):
+            if file in (".","..") or "\\" in file or Path(file).suffix not in WEB_TYPES:
                 return self.reply(404,{"error":"Not available"})
             asset=(WEB/parts[0]/file).resolve()
             if asset.parent != (WEB/parts[0]).resolve() or not asset.is_file():
                 return self.reply(404,{"error":"Not available"})
             studio_frame = (not p.operator_only and parts[0] in ("operator", "debugger") and file == "index.html"
                             and parse_qs(url.query).get("studio") == ["1"])
-            return self.reply(200,asset.read_bytes(),(mimetypes.guess_type(asset)[0] or "application/octet-stream")+"; charset=utf-8",
+            return self.reply(200,asset.read_bytes(),WEB_TYPES[asset.suffix]+"; charset=utf-8",
                               studio_frame=studio_frame)
         except (OSError,ValueError,TypeError) as exc:
             return self.reply(400,{"error":str(exc)})

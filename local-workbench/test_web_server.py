@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from web_server import LocalServer, Project
 from nested_test_fixture import shared_sequence
 
@@ -96,6 +97,29 @@ class WebTests(unittest.TestCase):
         self.assert_frame_policy("/editor/?studio=1","DENY","'none'")
         self.assert_frame_policy("/debugger/?studio=1&plug=supply","SAMEORIGIN","'self'")
         self.assert_frame_policy("/debugger/?plug=supply","DENY","'none'")
+
+    def test_static_assets_ignore_system_mime_and_keep_nosniff(self):
+        self.start()
+        # Match systems where Windows reports a plain-text .js association.
+        with patch("mimetypes.guess_type",return_value=("text/plain",None)):
+            for path, kind in [
+                ("/editor/studio.js","text/javascript"),
+                ("/operator/operator.js","text/javascript"),
+                ("/debugger/debugger.js","text/javascript"),
+                ("/editor/studio.css","text/css"),
+                ("/editor/","text/html"),
+            ]:
+                with self.subTest(path=path):
+                    conn=http.client.HTTPConnection("127.0.0.1",self.http.server_port,timeout=10)
+                    try:
+                        conn.request("GET",path)
+                        response=conn.getresponse()
+                        self.assertEqual(response.status,200)
+                        self.assertEqual(response.getheader("Content-Type"),kind+"; charset=utf-8")
+                        self.assertEqual(response.getheader("X-Content-Type-Options"),"nosniff")
+                        self.assertTrue(response.read())
+                    finally:
+                        conn.close()
 
     def test_operator_only_cannot_be_embedded(self):
         self.start(operator_only=True)
