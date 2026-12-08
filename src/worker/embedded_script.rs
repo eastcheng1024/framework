@@ -1,44 +1,25 @@
 //! Resolution + extraction for the embedded `tp_worker.py` / `tp_plug.py`
 //! Python scripts the engine spawns.
 //!
-//! Resolution order:
-//! 1. `<exe_dir>/python/<name>` — Studio/packaged layout that ships the
-//!    script next to the binary.
-//! 2. `<runtime_dir>/<name>` — extracted from the embedded constant on
-//!    first use. Lives under `~/.tofupilot/runtime/`, NOT `%TEMP%` —
-//!    Windows Defender ASR rules ("Block executable content from
-//!    email/webmail" et al.) and several enterprise EDR policies block
-//!    script execution from `AppData\Local\Temp`, surfacing as
-//!    `Access is denied (os error 5)` on the first spawn. A per-user,
-//!    persistent location lets AV scan once and stay quiet. Sharing
-//!    `~/.tofupilot/` with the rest of CLI state also means uninstall
-//!    sweeps the runtime dir along with creds / redb in one shot.
-//!
-//! The extracted file is named by its content hash, so CLI versions
-//! sharing the runtime dir never overwrite each other's copy.
+//! Only the script embedded at build time is used; neighboring Python
+//! workers can never override this offline runtime. Extract by content
+//! hash to a persistent per-user location, not a blocked Windows temp dir.
 
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
-/// Subdirectory under `~/.tofupilot/` for extracted helper scripts.
-/// Public so the CLI's uninstaller can target it without re-deriving
-/// the layout.
+/// Subdirectory under `~/.studio-offline/` for extracted helper scripts.
 pub const RUNTIME_SUBDIR: &str = "runtime";
 
 fn runtime_dir() -> PathBuf {
-    // Engine can't depend on CLI, so we resolve `~/.tofupilot/runtime`
-    // here, honouring `TOFUPILOT_HOME` (an absolute path) as the CLI's
-    // `db::home_dir` does for every other file. Fallback to
-    // `std::env::temp_dir()/tofupilot-fallback` only when no home dir
-    // resolves (CI, sandboxes); in that pathological case AV friction is
-    // unavoidable.
+    // an explicit host directory or a separate per-user fallback
     let home = std::env::var_os("TOFUPILOT_HOME")
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
         .or_else(dirs::home_dir);
     let base = home
-        .map(|h| h.join(".tofupilot"))
-        .unwrap_or_else(|| std::env::temp_dir().join("tofupilot-fallback"));
+        .map(|h| h.join(".studio-offline"))
+        .unwrap_or_else(|| std::env::temp_dir().join("studio-offline"));
     base.join(RUNTIME_SUBDIR)
 }
 
@@ -52,18 +33,6 @@ fn hex_digest(bytes: &[u8]) -> String {
         let _ = write!(&mut s, "{:02x}", byte);
     }
     s
-}
-
-/// Resolve `<exe_dir>/python/<name>` if it exists.
-pub fn next_to_exe(name: &str) -> Option<PathBuf> {
-    let exe_path = std::env::current_exe().ok()?;
-    let exe_dir = exe_path.parent()?;
-    let script_path = exe_dir.join("python").join(name);
-    if script_path.exists() {
-        Some(script_path)
-    } else {
-        None
-    }
 }
 
 /// Extract `script_bytes` to `<runtime_dir>/<stem>.<hash8>.<ext>` if not

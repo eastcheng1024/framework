@@ -285,9 +285,6 @@ impl PlugServiceManager {
     const PLUG_SCRIPT: &'static str = include_str!("../../python/tp_plug.py");
 
     pub(crate) fn find_plug_script_cli() -> Result<PathBuf, String> {
-        if let Some(p) = crate::worker::embedded_script::next_to_exe("tp_plug.py") {
-            return Ok(p);
-        }
         crate::worker::embedded_script::extract_to_runtime_dir("tp_plug.py", Self::PLUG_SCRIPT)
     }
 

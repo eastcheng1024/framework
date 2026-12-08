@@ -1,5 +1,7 @@
 # tofupilot framework
 
+> This branch contains the separate, local-only [Studio Offline workbench](studio-offline/README.md).
+
 An open-source test orchestration framework for hardware manufacturing. Write test logic in Python, define procedures in YAML, and run them locally or on production stations.
 
 [Explore the framework](https://www.tofupilot.com/framework) · [Documentation](https://www.tofupilot.com/docs/frameworks/tofupilot) · [Templates](https://www.tofupilot.com/templates) · [Discord](https://discord.gg/fK3AeTyngh)

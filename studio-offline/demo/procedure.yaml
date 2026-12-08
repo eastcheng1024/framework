@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=./.tofupilot/procedure.schema.json
+name: Local Studio Demo
+version: 0.1.0
+description: Simulated test for the local workbench.
+
+# Filled without an operator, so `tofupilot run` works unattended. Remove
+# `auto_identify` to ask the operator for the serial number instead.
+unit:
+  auto_identify: true
+  serial_number:
+    default_value: "SN-0001"
+  part_number:
+    default_value: "PCB-0001"
+
+plugs:
+  # This supply is simulated; no instrument is used.
+  - key: psu
+    name: Power Supply
+    python: plugs.mock_power_supply:MockPowerSupply
+    with:
+      voltage: 5.0
+
+setup:
+  - key: power_on
+    name: Power on
+    python: phases.power:power_on
+
+main:
+  - key: output_voltage
+    name: Output voltage
+    python: phases.power:check_output_voltage
+    measurements:
+      - name: Output Voltage
+        key: output_voltage
+        unit: V
+        validators:
+          - operator: ">="
+            expected_value: 4.8
+          - operator: "<="
+            expected_value: 5.2
+
+teardown:
+  - key: power_off
+    name: Power off
+    python: phases.power:power_off

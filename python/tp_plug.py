@@ -33,7 +33,6 @@ _original_stderr = sys.__stderr__
 
 
 # ============================================================================
-# Dashboard access (the `dashboard` parameter of a phase or plug)
 # ============================================================================
 
 
@@ -197,72 +196,7 @@ def _error_reply(e: BaseException, error: Optional[str] = None) -> Dict[str, Any
     }
 
 
-class DashboardUnavailable(RuntimeError):
-    """Raised when a phase or plug asks for `dashboard` and this run has no
-    identity to act as. The message names the fix."""
 
-
-_dashboard_lock = threading.Lock()
-_dashboard_client = None
-
-
-def _dashboard_ssl_context(ca_cert):
-    """The default trust (certifi, which httpx would use anyway) plus the
-    instance's private CA when the CLI passed one. Added, not replaced: the
-    procedure's other HTTPS calls keep working."""
-    import ssl
-
-    try:
-        import certifi
-
-        ctx = ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        ctx = ssl.create_default_context()
-    if ca_cert:
-        ctx.load_verify_locations(cafile=ca_cert)
-    return ctx
-
-
-def dashboard_client():
-    """The TofuPilot API client a phase or plug receives as `dashboard`.
-
-    Built once per process from the environment the CLI sets for any run
-    when it is logged in, uploading or not: TOFUPILOT_API_KEY, TOFUPILOT_URL
-    (the instance base, no /api) and TOFUPILOT_CA_CERT. The identity is the
-    CLI's login (the station on a station, the user on a laptop); what it
-    may call is what that identity may call on the server."""
-    global _dashboard_client
-    with _dashboard_lock:
-        if _dashboard_client is not None:
-            return _dashboard_client
-        api_key = (os.environ.get("TOFUPILOT_API_KEY") or "").strip()
-        base_url = (os.environ.get("TOFUPILOT_URL") or "").strip()
-        if not api_key or not base_url:
-            raise DashboardUnavailable(
-                "The dashboard is not available to this run: the CLI is not logged in. "
-                "Run `tofupilot login`, then run the procedure again. The procedure acts "
-                "as the identity the CLI is logged in with."
-            )
-        try:
-            import httpx
-            from tofupilot.v2 import TofuPilot
-        except ImportError as e:
-            raise DashboardUnavailable(
-                "The `tofupilot` package is not installed in the procedure's environment: "
-                "add `tofupilot` to the dependencies in pyproject.toml"
-            ) from e
-        http = httpx.Client(
-            verify=_dashboard_ssl_context(os.environ.get("TOFUPILOT_CA_CERT") or None),
-            # Ignored by the server today; what an audit column would read.
-            headers={"x-tofupilot-origin": "procedure"},
-        )
-        _dashboard_client = TofuPilot(
-            api_key=api_key,
-            server_url=base_url.rstrip("/") + "/api",
-            client=http,
-            timeout_ms=15000,
-        )
-        return _dashboard_client
 
 
 # Reentrant for the same reason as the capture stream's lock: a GC
@@ -704,16 +638,14 @@ class PlugHandler:
                 + (f"; did you mean `{near[0]}`?" if near else "")
             )
         config = dict(self.plug_config.get("config") or {})
-        # A plug whose __init__ declares `dashboard` receives the API
-        # client, like a phase does. The loader refuses a `config:`
-        # entry of that name, so nothing here can be overridden.
+        # Refuse legacy projects which require a Dashboard injection.
         if "dashboard" not in config:
             try:
                 params = inspect.signature(plug_class.__init__).parameters
             except (TypeError, ValueError):
                 params = {}
             if "dashboard" in params:
-                config["dashboard"] = dashboard_client()
+                raise RuntimeError("Dashboard support is not included in Studio Offline")
         try:
             self.plug_instance = plug_class(**config)
         except TypeError as e:

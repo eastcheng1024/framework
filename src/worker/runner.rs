@@ -533,13 +533,6 @@ impl Worker {
     const WORKER_SCRIPT: &'static str = include_str!("../../python/tp_worker.py");
 
     pub(crate) fn find_worker_script_cli() -> Result<PathBuf, String> {
-        // First check next to the executable (Studio/packaged layout).
-        if let Some(p) = super::embedded_script::next_to_exe("tp_worker.py") {
-            return Ok(p);
-        }
-        // Otherwise extract a content-addressed copy to a per-user dir. Writing to
-        // `%TEMP%` triggers Windows Defender ASR rules and several
-        // enterprise EDR policies, surfacing as `os error 5` on spawn.
         super::embedded_script::extract_to_runtime_dir("tp_worker.py", Self::WORKER_SCRIPT)
     }
 
