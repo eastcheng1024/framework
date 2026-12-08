@@ -29,6 +29,24 @@ with subprocess.Popen([python, "-X", "utf8", server_script, "--runner", runner, 
             return json.loads(request(path, data))
         assert b"workspace" in request("/editor/")
         assert api("/api/procedure")["document"]["name"] == "Local workbench example"
+        assert b"studio-debugger" in request("/editor/")
+        assert api("/api/debug/plugs")["plugs"][0]["key"] == "supply"
+        def wait_debug(predicate):
+            for _ in range(150):
+                status = api("/api/debug/state")
+                if predicate(status):
+                    return status
+                if status["state"] == "error":
+                    break
+                time.sleep(.10)
+            raise AssertionError(status)
+        api("/api/debug/connect",{"plug":"supply","overrides":{}})
+        wait_debug(lambda s:s["state"]=="connected")
+        api("/api/debug/call",{"method":"voltage","args":[],"kwargs":{}})
+        measured=wait_debug(lambda s:bool(s["calls"]))["calls"][-1]
+        assert measured["ok"] and measured["result"]==5, measured
+        api("/api/debug/disconnect",{})
+        wait_debug(lambda s:s["state"]=="idle")
         api("/api/run", {})
         cursor = 0
         outcome = None
@@ -46,7 +64,7 @@ with subprocess.Popen([python, "-X", "utf8", server_script, "--runner", runner, 
             time.sleep(.1)
         assert not state["active"] and outcome == "pass", state
         assert Path(state["report"]).is_file(), state["report"]
-        print("Bundled Python, editor HTTP API, Rust engine, simulated PASS and local report verified.")
+        print("Bundled Python, editor HTTP API, plugin read (5 V), disconnect, simulated PASS and local report verified.")
     finally:
         child.terminate()
         child.wait(timeout=10)

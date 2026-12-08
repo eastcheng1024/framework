@@ -47,6 +47,8 @@ Object.assign(EN,{previewPhase:"Run this phase",previewTitle:"Main phase debug r
 Object.assign(ZH,{previewPhase:"单独运行此步骤",previewTitle:"主测试步骤调试",previewWarning:"此运行仅用于调试，不是产线测试。仅运行选中的主测试步骤、它所依赖的步骤，以及下列准备和收尾步骤。这些步骤可能操作已配置的设备；无关的主测试步骤不会运行。请确认范围后再开始。",previewStart:"开始调试",previewEmpty:"无",previewDisabled:"已禁用（跳过）",previewTarget:"已选中",previewDirty:"请先保存并校验修改，再运行此步骤。",plugDebugger:"插件调试器",plugKeyRequired:"请先为插件设置一个明确的键。"});
 Object.assign(EN,{nestedSource:'Source YAML',nestedShared:'This edit affects every call that uses this file.',nestedEdit:'Edit nested phase',nestedSaveFirst:'Save or discard the procedure draft before editing a sequence file.',nestedUnavailable:'This sequence source is not available for local editing',nestedEmpty:'No phases'});
 Object.assign(ZH,{nestedSource:'源 YAML',nestedShared:'此修改会影响引用该文件的所有调用。',nestedEdit:'编辑嵌套步骤',nestedSaveFirst:'请先保存或放弃主流程草稿，再编辑子序列。',nestedUnavailable:'此子序列源文件不支持本地编辑',nestedEmpty:'没有步骤'});
+Object.assign(EN,{debugLeaving:'Disconnecting the plug before leaving…',debugExitError:'Could not close the debug session. Stay here and check its connection.',debugExitWarning:'The session ended, but device cleanup was not confirmed. Check the instrument.'});
+Object.assign(ZH,{debugLeaving:'正在断开调试插件…',debugExitError:'未能关闭调试会话。请留在此页检查连接。',debugExitWarning:'调试会话已结束，但清理未获确认。请检查仪器。'});
 const STAGES=['setup','main','teardown'];
 const S={language:localStorage.getItem('local-studio-language')||'en',theme:localStorage.getItem('local-studio-theme')||'light',view:null,current:null,selected:null,undo:[],redo:[],dirty:false,valid:null,error:'',closed:new Set(),openRows:new Set(),busy:false,drag:null};
 const tr=k=>(S.language==='zh-CN'?ZH:EN)[k]||EN[k]||k;
@@ -84,7 +86,59 @@ function dirtyExit(){return !S.dirty||confirm(tr('discard'));}
 let toastTimer;
 function toast(message,error=false){const node=el('toast');node.hidden=false;node.classList.toggle('error',error);node.textContent=message;clearTimeout(toastTimer);toastTimer=setTimeout(()=>node.hidden=true,5200);}
 function setButton(id,ico,text,fn){const b=el(id);b.replaceChildren(...(ico?[icon(ico)]:[]),text??'');b.onclick=fn;}
-let runVisible=false;
+let runVisible=false,debugVisible=false,debugLoaded=false,debugLeaving=null,debugExitSerial=0;
+const debugFrame=()=>el('studio-debugger');
+function syncDebugLocale(){
+ const frame=debugFrame();
+ frame.title=tr('plugDebugger');
+ if(debugVisible && debugLoaded)frame.contentWindow.postMessage({type:'studio-debug-locale',language:S.language,theme:S.theme},location.origin);
+}
+debugFrame().addEventListener('load',()=>{
+ if(!debugVisible)return;
+ debugLoaded=true;syncDebugLocale();
+ if(debugLeaving)postDebugExit();
+});
+function updatePanels(){
+ el('studio-run').hidden=!runVisible;
+ el('studio-debug').hidden=!debugVisible;
+ el('selection').hidden=runVisible||debugVisible;
+ el('content-scroll').hidden=runVisible||debugVisible;
+ renderToolbar();
+}
+function postDebugExit(){
+ debugFrame().contentWindow.postMessage({type:'studio-debug-close',id:debugLeaving.id},location.origin);
+}
+function leaveDebug(next){
+ if(!debugVisible){next();return;}
+ if(debugLeaving)return;
+ const id=++debugExitSerial;
+ const timer=setTimeout(()=>{
+   if(debugLeaving?.id!==id)return;
+   debugLeaving=null;toast(tr('debugExitError'),true);renderToolbar();
+ },40000);
+ debugLeaving={id,timer,next};
+ toast(tr('debugLeaving'));
+ renderToolbar();
+ if(debugLoaded)postDebugExit();
+}
+function finishDebugExit(result){
+ if(!debugLeaving || result.id!==debugLeaving.id)return;
+ const {timer,next}=debugLeaving;
+ clearTimeout(timer);
+ debugLeaving=null;
+ if(!result.closed){toast(tr('debugExitError'),true);renderToolbar();return;}
+ debugVisible=false;debugLoaded=false;
+ debugFrame().removeAttribute('src');
+ el('toast').hidden=true;
+ updatePanels();next();
+ if(result.cleanup===false)toast(tr('debugExitWarning'),true);
+}
+function toolbarRun(){
+ if(debugVisible)return;
+ const selected=selectedItem();
+ if(selected?.[0].kind==='plugs'){openPlugDebugger(selected[2]);return;}
+ if(consoleFrame().hasAttribute('src'))openConsole();else runDialog();
+}
 const consoleFrame=()=>el('studio-operator');
 function syncConsoleLocale(){
  const frame=consoleFrame();
@@ -93,10 +147,7 @@ function syncConsoleLocale(){
 }
 function showRun(visible){
  runVisible=visible;
- el('studio-run').hidden=!visible;
- el('selection').hidden=visible;
- el('content-scroll').hidden=visible;
- renderToolbar();
+ updatePanels();
 }
 function openConsole(){
  const frame=consoleFrame();
@@ -108,7 +159,11 @@ function openConsole(){
 }
 consoleFrame().addEventListener('load',syncConsoleLocale);
 window.addEventListener('message',event=>{
- if(event.origin===location.origin && event.source===consoleFrame().contentWindow && event.data?.type==='studio-inspector'){
+ if(event.origin!==location.origin)return;
+ if(debugVisible && event.source===debugFrame().contentWindow && event.data?.type==='studio-debug-closed'){
+  finishDebugExit(event.data);
+ }
+ if(event.source===consoleFrame().contentWindow && event.data?.type==='studio-inspector'){
   showRun(false);
   el('inspect').focus();
  }
@@ -118,15 +173,16 @@ function renderToolbar(){
   el('connected').replaceChildren(icon('lock'),S.current?tr('connected'):tr('disconnected'));
   const st=el('status');st.className='ghost '+(S.error?'error':S.valid===true?'good':'muted');
   setButton('status',S.error?null:S.valid===true?'check':null,S.error?tr('issues'):S.valid===true?tr('valid'):S.dirty?tr('draft'):tr('validate'),()=>S.error?displayIssues():validate());
-  setButton('inspect','settings',tr('inspector'),()=>showRun(false));
-  setButton('run','play',tr('run'),()=>consoleFrame().hasAttribute('src')?openConsole():runDialog());
-  for(const [id,active] of [['inspect',!runVisible],['run',runVisible]]){
+  setButton('inspect','settings',tr('inspector'),()=>leaveDebug(()=>showRun(false)));
+  el('inspect').disabled=!!debugLeaving;
+  setButton('run','play',tr('run'),toolbarRun);
+  for(const [id,active] of [['inspect',!runVisible&&!debugVisible],['run',runVisible||debugVisible]]){
     el(id).classList.toggle('active',active);
     el(id).setAttribute('aria-pressed',String(active));
   }
   setButton('studio-run-full','play',tr('localRun'),runDialog);
   el('studio-run-full').disabled=S.busy;
-  syncConsoleLocale();
+  syncConsoleLocale();syncDebugLocale();
   setButton('theme','sun','',()=>{S.theme=S.theme==='light'?'dark':'light';localStorage.setItem('local-studio-theme',S.theme);render();});
   el('theme').title=tr('theme');
   setButton('save','disk',tr('save'),()=>save());el('save').disabled=S.busy||!S.current||!S.dirty;
@@ -136,7 +192,7 @@ function renderToolbar(){
   document.documentElement.dataset.theme=S.theme;
   document.title=tr('workbench')+(S.current?' · '+(stateDoc().name||S.current.filename||''):'');
 }
-function choose(kind,index=null){if(runVisible)showRun(false);S.selected={kind,index};el('content-scroll').scrollTop=0;render();}
+function choose(kind,index=null){if(debugVisible){leaveDebug(()=>choose(kind,index));return;}if(runVisible)showRun(false);S.selected={kind,index};el('content-scroll').scrollTop=0;render();}
 function stageItems(k){const x=stateDoc()[k];return Array.isArray(x)?x:[];}
 function navRow(kind,index,v){
   const isUnit=kind==='unit', isPlug=kind==='plugs';
@@ -614,7 +670,10 @@ function openPlugDebugger(p){
  const plug=valueAt(p);
  if(S.dirty){toast(tr('previewDirty'),true);return;}
  if(!plug?.key){toast(tr('plugKeyRequired'),true);return;}
- location.assign('/debugger/?plug='+encodeURIComponent(plug.key));
+ if(debugVisible)return;
+ runVisible=false;debugVisible=true;debugLoaded=false;
+ debugFrame().src='/debugger/?studio=1&plug='+encodeURIComponent(plug.key);
+ updatePanels();
 }
 function runDialog(){
  if(!S.current)return;

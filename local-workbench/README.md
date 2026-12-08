@@ -170,7 +170,9 @@ cargo build --locked --release --features local-only --bin tofupilot-local --bin
   starting. The operator surface labels it a debug run and the reports live
   under `phase-previews/`. This is not an isolated raw Python function call.
 - A plug with an explicit YAML key has a **Plug debugger** action. Connect
-  opens one real, persistent plug instance; inspect the methods, enter typed
+  opens one real, persistent plug instance. The debugger stays in the right-hand
+  pane with the sequence overview visible. Returning to Inspector or choosing
+  a different item first disconnects the plug. Inspect the methods, enter typed
   arguments, and call them. Disconnect ends the session. A procedure cannot
   run while the debugger owns the instrument. A response timeout or process
   exit does not itself guarantee hardware is safe.

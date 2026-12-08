@@ -94,10 +94,13 @@ class WebTests(unittest.TestCase):
         self.assert_frame_policy("/operator/?studio=1","SAMEORIGIN","'self'")
         self.assert_frame_policy("/operator/","DENY","'none'")
         self.assert_frame_policy("/editor/?studio=1","DENY","'none'")
+        self.assert_frame_policy("/debugger/?studio=1&plug=supply","SAMEORIGIN","'self'")
+        self.assert_frame_policy("/debugger/?plug=supply","DENY","'none'")
 
     def test_operator_only_cannot_be_embedded(self):
         self.start(operator_only=True)
         self.assert_frame_policy("/operator/?studio=1","DENY","'none'")
+        self.assertEqual(self.request("/debugger/?studio=1")[0],404)
 
     def test_shared_nested_sequence_updates_only_owning_yaml(self):
         self.procedure, outer, leaf = shared_sequence(self.root)

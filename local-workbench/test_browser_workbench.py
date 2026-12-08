@@ -98,6 +98,71 @@ class BrowserTest(unittest.TestCase):
                 else:
                     os.environ["TOFUPILOT_HOME"]=old
 
+    def test_embedded_debugger_preserves_sidebar_and_disconnects_on_exit(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+            root=Path(temp)
+            shutil.copytree(Path(__file__).parent/"example",root/"demo")
+            procedure=root/"demo"/"procedure.yaml"
+            before=procedure.read_bytes()
+            project=Project(procedure,Path(os.environ["TP_LOCAL_RUNNER"]).resolve(),
+                            Path(sys.executable),root/"reports",False)
+            old_home=os.environ.get("TOFUPILOT_HOME")
+            os.environ["TOFUPILOT_HOME"]=str(root)
+            server=LocalServer(project)
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            try:
+                browser=pw.chromium.launch(executable_path=os.environ["TP_BROWSER"])
+                page=browser.new_page(viewport={"width":1460,"height":900})
+                errors=[]
+                page.on("pageerror",lambda error:errors.append(str(error)))
+                url=server.origin+"/editor/"
+                page.goto(url)
+                page.get_by_role("button",name="Simulated supply",exact=True).click()
+                page.locator("#run").click()
+                frame=page.frame_locator("#studio-debugger")
+                frame.get_by_role("button",name="Connect",exact=True).click()
+                frame.locator("#state").filter(has_text="Connected").wait_for(timeout=12000)
+                self.assertEqual(page.url,url)
+                nav=page.locator("#navigation")
+                self.assertTrue(nav.get_by_text("Check voltage",exact=True).is_visible())
+                self.assertFalse(frame.locator("aside").is_visible())
+                page.locator("#language").select_option("zh-CN")
+                frame.locator("#state").filter(has_text="已连接").wait_for()
+                frame.get_by_text("voltage()",exact=True).click()
+                frame.get_by_role("button",name="调用",exact=True).click()
+                frame.get_by_text("voltage · 成功",exact=False).first.click()
+                frame.locator("#history pre").filter(has_text="5").wait_for()
+                path=os.environ.get("TP_DEBUG_SCREENSHOT")
+                if path:
+                    page.screenshot(path=path)
+                page.locator("#inspect").click()
+                page.locator("#studio-debug").wait_for(state="hidden",timeout=15000)
+                self.assertFalse(project.debugger.busy)
+                self.assertTrue(nav.get_by_text("Check voltage",exact=True).is_visible())
+                page.locator("#run").click()
+                frame.get_by_role("button",name="连接",exact=True).wait_for()
+                frame.get_by_role("button",name="连接",exact=True).click()
+                frame.locator("#state").filter(has_text="已连接").wait_for(timeout=12000)
+                nav.get_by_text("Check voltage",exact=True).click()
+                page.locator("#studio-debug").wait_for(state="hidden",timeout=15000)
+                page.locator("#selection").get_by_text("Check voltage",exact=True).wait_for()
+                self.assertFalse(project.debugger.busy)
+                self.assertEqual(procedure.read_bytes(),before)
+                self.assertEqual(page.url,url)
+                self.assertEqual(len(page.context.pages),1)
+                self.assertFalse(errors)
+                browser.close()
+            finally:
+                if project.debugger.busy:
+                    project.debugger.disconnect({})
+                server.shutdown()
+                server.server_close()
+                if old_home is None:
+                    os.environ.pop("TOFUPILOT_HOME",None)
+                else:
+                    os.environ["TOFUPILOT_HOME"]=old_home
+
     def test_edit_shared_sequence_in_chinese_and_run_both_calls(self):
         from playwright.sync_api import sync_playwright
         with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:

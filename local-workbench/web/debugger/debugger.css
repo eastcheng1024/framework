@@ -7,3 +7,13 @@ article,.note{max-width:700px;margin:18px auto;padding:16px;border:1px solid #c0
 article h2{font-size:15px;margin:0 0 14px}.actions{display:flex;gap:8px;justify-content:flex-end;margin-top:13px}button,select,input,textarea{font:inherit;border:1px solid #bbbec3;border-radius:7px;background:#fff;color:inherit;padding:6px 9px;min-height:30px}button{cursor:pointer}button:hover:not(:disabled){background:#f0f2f4}button:disabled{opacity:.55;cursor:not-allowed}.primary,.primary:hover:not(:disabled){background:#171717;color:#fff;border-color:#171717}.row{display:grid;grid-template-columns:155px 1fr;align-items:center;gap:10px;margin:8px 0}.row label{overflow-wrap:anywhere}.row input{width:100%;min-width:0}.mono,pre,code{font-family:ui-monospace,"Cascadia Code",monospace}
 details{margin:8px 0;border:1px solid #dddfe2;border-radius:9px;padding:8px 10px}summary{cursor:pointer}.method-call{margin-top:12px}.muted{color:#696f75}.note{border-color:#e7bb80;background:#fffbec}.err{color:#a22525}pre{margin:8px 0;padding:8px;background:#f4f5f6;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:330px;overflow:auto;min-height:28px}
 @media(max-width:900px){article,.note{margin:12px}main{grid-template-columns:180px 1fr}}@media(max-width:600px){main{display:block}aside{border-right:0;border-bottom:1px solid #c0c4c8}.row{grid-template-columns:1fr;gap:3px}}
+
+:root[data-studio=true] header,:root[data-studio=true] aside{display:none}
+:root[data-studio=true] main{display:block;min-height:100vh}
+:root[data-studio=true][data-theme=dark]{background:#1b1c20;color:#e5e7eb;color-scheme:dark}
+:root[data-studio=true][data-theme=dark] :is(article,.statusbar,button,input,select,textarea){background:#232529;border-color:#44484f}
+:root[data-studio=true][data-theme=dark] :is(details,.statusbar output){border-color:#44484f;color:inherit}
+:root[data-studio=true][data-theme=dark] pre{background:#30323a}
+:root[data-studio=true][data-theme=dark] .note{background:#392f1d;border-color:#645023}
+:root[data-studio=true][data-theme=dark] :is(.muted,.statusbar small){color:#b7bcc7}
+:root[data-studio=true][data-theme=dark] .err{color:#ffacac}

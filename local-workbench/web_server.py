@@ -537,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
             asset=(WEB/parts[0]/file).resolve()
             if asset.parent != (WEB/parts[0]).resolve() or not asset.is_file():
                 return self.reply(404,{"error":"Not available"})
-            studio_frame = (not p.operator_only and parts[0] == "operator" and file == "index.html"
+            studio_frame = (not p.operator_only and parts[0] in ("operator", "debugger") and file == "index.html"
                             and parse_qs(url.query).get("studio") == ["1"])
             return self.reply(200,asset.read_bytes(),(mimetypes.guess_type(asset)[0] or "application/octet-stream")+"; charset=utf-8",
                               studio_frame=studio_frame)

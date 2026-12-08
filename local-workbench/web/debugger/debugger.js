@@ -4,10 +4,54 @@ const strings={
  en:{back:"‹ Sequence",title:"Plug debugger",plugs:"Plugs",debugLabel:"Debug",configuration:"Configuration",connect:"Connect",disconnect:"Disconnect",methodsTitle:"Methods",historyTitle:"Calls",logsTitle:"Logs",call:"Call",idle:"Idle",connected:"Connected",connecting:"Connecting…",disconnecting:"Disconnecting…",error:"Error",noMethods:"Connect to list callable methods.",noPlugs:"No declared plugs.",waiting:"Waiting for method result",cleanup:"Connection closed. Verify the device is in a safe state; cleanup was not confirmed.",scope:"Developer session. Calls may operate attached devices; this is not a test run.",invalid:"Invalid argument",ms:"ms",ok:"OK",required:"Required"},
  zh:{back:"‹ 返回序列",title:"插件调试器",plugs:"插件",debugLabel:"调试",configuration:"构造配置",connect:"连接",disconnect:"断开",methodsTitle:"方法",historyTitle:"调用记录",logsTitle:"日志",call:"调用",idle:"未连接",connected:"已连接",connecting:"连接中…",disconnecting:"断开中…",error:"错误",noMethods:"连接后可查看可调用的方法。",noPlugs:"没有已声明的插件。",waiting:"等待调用返回",cleanup:"连接已关闭，但清理未获确认，请检查设备状态。",scope:"开发调试会话。方法可能操作已连接的设备，不计为正式测试。",invalid:"参数无效",ms:"毫秒",ok:"成功",required:"必填"}
 };
+const embedded=window.parent!==window&&new URLSearchParams(location.search).get("studio")==="1";
+if(embedded)document.documentElement.dataset.studio="true";
 let locale=localStorage.getItem("local-studio-language")==="zh-CN"?"zh":"en";
 const t=k=>strings[locale][k]||k;
 let plugs=[],key=new URLSearchParams(location.search).get("plug"), state={};
-let error="", configDraft={}, methodDraft={}, opened=new Set(), previous="";
+let error="", configDraft={}, methodDraft={}, opened=new Set(), openedCalls=new Set(), previous="";
+let mutation=null,closing=false;
+function mutate(action){
+ if(closing||mutation)return;
+ error="";
+ const job=(async()=>{
+  try{state=await Promise.resolve().then(action);}catch(e){error=e.message;}
+  finally{mutation=null;render();}
+ })();
+ mutation=job;render();
+ return job;
+}
+function replyClosed(id,result){
+ window.parent.postMessage({type:"studio-debug-closed",id,...result},location.origin);
+}
+window.addEventListener("message", async event=>{
+ if(!embedded||event.origin!==location.origin||event.source!==window.parent)return;
+ const msg=event.data;
+ if(msg?.type==="studio-debug-locale"){
+  const next=msg.language==="zh-CN"?"zh":"en";
+  const theme=msg.theme==="dark"?"dark":"light";
+  if(locale!==next||document.documentElement.dataset.theme!==theme){
+   locale=next;document.documentElement.dataset.theme=theme;
+   render();
+  }
+ }else if(msg?.type==="studio-debug-close"&&!closing&&Number.isInteger(msg.id)){
+  closing=true;document.activeElement?.blur();render();
+  try{
+   await mutation;
+   let snapshot=await api("disconnect",{});
+   const end=Date.now()+28500;
+   while(!["idle","error"].includes(snapshot.state)&&Date.now()<end){
+    await new Promise(resolve=>setTimeout(resolve,170));
+    snapshot=await api("state");
+   }
+   state=snapshot;
+   const closed=["idle","error"].includes(snapshot.state);
+   replyClosed(msg.id,{closed,cleanup:snapshot.state==="error"?false:snapshot.cleanup});
+   if(closed)return;
+  }catch(e){error=e.message;replyClosed(msg.id,{closed:false});}
+  closing=false;render();
+ }
+});
 function elem(tag,text,attrs={}){
  const e=document.createElement(tag);if(text!=null)e.textContent=text;
  for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);
@@ -15,7 +59,7 @@ function elem(tag,text,attrs={}){
 }
 function json(v){return typeof v==="string"?v:JSON.stringify(v,null,2);}
 async function api(path,data){
- const response=await fetch("/api/debug/"+path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+ const response=await fetch("/api/debug/"+path,{signal:AbortSignal.timeout(5000),...(data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})});
  const x=await response.json();if(!response.ok)throw Error(x.error||response.status);return x;
 }
 function value(raw, hint){
@@ -34,15 +78,16 @@ function render(){
  $("language").value=locale==="zh"?"zh-CN":"en";
  $("list").replaceChildren(...plugs.map(plug=>{
   const b=elem("button",plug.name,{"aria-current":String(key===plug.key)});
-  b.disabled=!["idle","error",undefined].includes(state.state);
-  b.onclick=()=>{key=plug.key;configDraft={};methodDraft={};opened.clear();error="";render();};
+  b.disabled=closing||!!mutation||!["idle","error",undefined].includes(state.state);
+  b.onclick=()=>{key=plug.key;configDraft={};methodDraft={};opened.clear();openedCalls.clear();error="";render();};
   return b;
  }));
  if(!plugs.length)$("list").textContent=t("noPlugs");
  $("name").textContent=p?.name||"—";$("path").textContent=p?.python||"";
  $("state").textContent=t(state.state||"idle");
  const busy=!["idle","error",undefined].includes(state.state);
- $("connect").disabled=busy||!p;$("disconnect").disabled=!busy||state.state==="disconnecting";
+ $("connect").hidden=embedded&&busy;$("disconnect").hidden=embedded&&!busy;
+ $("connect").disabled=closing||!!mutation||busy||!p;$("disconnect").disabled=closing||!!mutation||!busy||state.state==="disconnecting";
  $("note").hidden=false;$("note").textContent=error||state.error||(state.cleanup===false?t("cleanup"):t("scope"));
  $("note").classList.toggle("err",!!(error||state.error));
  $("config").replaceChildren(...Object.entries(p?.config||{}).map(([k,v])=>{
@@ -69,8 +114,9 @@ function render(){
    row.append(elem("label",p.name+(p.annotation?" · "+p.annotation:""),{for:id}),input);panel.append(row);
   }
   const call=elem("button",t("call"),{class:"method-call primary"});
-  call.disabled=state.state!=="connected"||!!state.pending;
+  call.disabled=closing||!!mutation||state.state!=="connected"||!!state.pending;
   call.onclick=async()=>{
+   if(closing||mutation)return;
    try{
     error="";const args=[],kwargs=Object.create(null);const pos=defs.filter(x=>(x.declared_kind||x.kind)==="positional_only");
     for(const param of defs){
@@ -87,7 +133,7 @@ function render(){
      else if(kind==="var_keyword"){if(!v||Array.isArray(v)||typeof v!=="object")throw Error(t("invalid"));Object.assign(kwargs,v);}
      else kwargs[param.name]=v;
     }
-    state=await api("call",{method:m.name,args,kwargs});
+    await mutate(()=>api("call",{method:m.name,args,kwargs}));
    }catch(e){error=e.message;}
    render();
   };
@@ -95,25 +141,25 @@ function render(){
  }));
  if(!methods.length)$("methods").textContent=t("noMethods");
  $("history").replaceChildren(...(active?state.calls||[]:[]).slice().reverse().map(c=>{
-  const d=elem("details");d.append(elem("summary",c.method+" · "+(c.ok?t("ok"):t("error"))+" · "+(c.ms??0)+" "+t("ms")),
+  const d=elem("details");
+  d.open=openedCalls.has(c.id);
+  d.ontoggle=()=>{if(d.isConnected){if(d.open)openedCalls.add(c.id);else openedCalls.delete(c.id);}};
+  d.append(elem("summary",c.method+" · "+(c.ok?t("ok"):t("error"))+" · "+new Intl.NumberFormat(document.documentElement.lang,{maximumFractionDigits:2}).format(c.ms??0)+" "+t("ms")),
    elem("pre",c.ok?json(c.result):c.error||t("error")));return d;
  }));
  if(state.pending)$("history").prepend(elem("p",t("waiting"),{role:"status"}));
  $("logs").textContent=(active?state.logs||[]:[]).map(l=>l.message||JSON.stringify(l)).join("\n");
 }
 $("language").onchange=()=>{locale=$("language").value==="zh-CN"?"zh":"en";localStorage.setItem("local-studio-language",$("language").value);render();};
-$("connect").onclick=async()=>{
- try{
-  error="";const p=plugs.find(x=>x.key===key);
-  const overrides={};
-  for(const [k,v] of Object.entries(configDraft))if(v!==json(p.config[k]))overrides[k]=value(v,typeof p.config[k]);
-  state=await api("connect",{plug:key,overrides});
- }catch(e){error=e.message;}
- render();
-};
-$("disconnect").onclick=async()=>{try{error="";state=await api("disconnect",{});}catch(e){error=e.message;}render();};
+$("connect").onclick=()=>mutate(()=>{
+ const p=plugs.find(x=>x.key===key);
+ const overrides={};
+ for(const [k,v] of Object.entries(configDraft))if(v!==json(p.config[k]))overrides[k]=value(v,typeof p.config[k]);
+ return api("connect",{plug:key,overrides});
+});
+$("disconnect").onclick=()=>mutate(()=>api("disconnect",{}));
 async function poll(){try{
  const next=await api("state");const encoded=JSON.stringify(next);state=next;
- if(encoded!==previous){previous=encoded;if(next.key&&!["idle","error"].includes(next.state))key=next.key;render();}
+ if(!mutation&&encoded!==previous){previous=encoded;if(next.key&&!["idle","error"].includes(next.state))key=next.key;render();}
 }catch(e){error=e.message;render();}finally{setTimeout(poll,650);}}
 (async()=>{try{plugs=(await api("plugs")).plugs;if(!plugs.some(x=>x.key===key))key=plugs[0]?.key;}catch(e){error=e.message;}render();poll();})();

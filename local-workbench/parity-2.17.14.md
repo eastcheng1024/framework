@@ -108,3 +108,15 @@ externally modified child YAML, rejected unowned paths, and preservation
 of all files when an implicit re-key would break a dependency. This does
 not imply parity for adding/reordering nested phases, their measurements or
 timing settings, or for single-phase execution of a nested call.
+
+## Embedded plug debugger
+
+In the official local Studio, selecting a plug and clicking **Run** left
+the URL unchanged and the sequence sidebar visible. After connecting the
+simulated supply, clicking **Inspector** restored its properties; opening
+Run again showed an idle debugger with **Connect**, not **Disconnect**.
+The local layout now follows this flow. It waits for the debugger session
+to end before restoring the inspector or selecting another item, and warns
+if device cleanup is unconfirmed. The browser regression verifies the
+sidebar, language switch, 5 V method result, reconnection, both exit paths,
+and no YAML changes.
